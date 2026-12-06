@@ -53,7 +53,7 @@ export class AnalyticsService {
         FROM generate_series(${from}::date, ${to}::date, interval '1 day') AS d(day)
         LEFT JOIN "Order" o
           ON o."paidAt" IS NOT NULL
-         AND (o."paidAt" AT TIME ZONE ${STORE_TIME_ZONE})::date = d.day::date
+         AND ((o."paidAt" AT TIME ZONE 'UTC') AT TIME ZONE ${STORE_TIME_ZONE})::date = d.day::date
          AND o.status IN (${Prisma.join([...SALES_STATUSES])})
         GROUP BY d.day
         ORDER BY d.day`,
