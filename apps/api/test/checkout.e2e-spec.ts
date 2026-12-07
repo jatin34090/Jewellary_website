@@ -594,6 +594,180 @@ describe("Checkout, payments and fulfilment", () => {
       const couponAfter = await ctx.prisma.coupon.findUnique({ where: { code: couponCode } });
       expect(couponAfter?.usedCount).toBe(coupon?.usedCount);
     });
+
+    /** Places an order, lets its reservation expire, and runs the sweep. Returns the order's ids. */
+    async function placeAndExpire(key: string) {
+      const placed = await placeOrder(
+        customerToken,
+        [{ productId: productC, quantity: 1 }],
+        key,
+      ).expect(201);
+      const data = (placed.body as ApiBody<CheckoutOrderData>).data;
+      createdOrderNumbers.push(data.order.orderNumber);
+      await ctx.prisma.order.update({
+        where: { orderNumber: data.order.orderNumber },
+        data: { reservationExpiresAt: new Date(Date.now() - 60_000) },
+      });
+      await ctx.app.get(OrderExpiryService).sweep();
+      return data;
+    }
+
+    function captureWebhook(
+      eventId: string,
+      paymentId: string,
+      razorpayOrderId: string,
+      amount: number,
+    ) {
+      const body = JSON.stringify({
+        event: "payment.captured",
+        payload: {
+          payment: {
+            entity: { id: paymentId, order_id: razorpayOrderId, amount, method: "upi" },
+          },
+        },
+      });
+      return request(server())
+        .post(`${API}/webhooks/razorpay`)
+        .set("Content-Type", "application/json")
+        .set({ "X-Razorpay-Signature": sign(WEBHOOK_SECRET, body), "X-Razorpay-Event-Id": eventId })
+        .send(body);
+    }
+
+    async function lateCaptureAuditCount(paymentId: string): Promise<number> {
+      return ctx.prisma.auditLog.count({
+        where: { action: "payment.captured_after_close", entityId: paymentId },
+      });
+    }
+
+    it("records a webhook capture that arrives after expiry, keeps the order cancelled and leaves stock alone", async () => {
+      const before = await stockOf(productC);
+      const data = await placeAndExpire(`key-${RUN}-late-hook`);
+      const expiredStock = await stockOf(productC);
+      expect(expiredStock).toEqual(before);
+
+      const paymentId = `pay_late${RUN}`;
+      const first = await captureWebhook(
+        `evt_${RUN}_late1`,
+        paymentId,
+        data.payment.razorpayOrderId,
+        data.payment.amount,
+      ).expect(200);
+      expect((first.body as ApiBody<{ duplicate: boolean }>).data.duplicate).toBe(false);
+
+      const order = await ctx.prisma.order.findUnique({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order?.status).toBe("CANCELLED");
+      expect(order?.paidAt).toBeNull();
+      expect(await stockOf(productC)).toEqual(expiredStock);
+
+      const payment = await ctx.prisma.payment.findUnique({
+        where: { providerOrderId: data.payment.razorpayOrderId },
+      });
+      expect(payment?.providerPaymentId).toBe(paymentId);
+      expect(payment?.status).toBe("CAPTURED");
+      expect(payment?.failureReason).toBeNull();
+      expect(await lateCaptureAuditCount(payment?.id ?? "")).toBe(1);
+    });
+
+    it("does not record a late capture twice when the same event is redelivered", async () => {
+      const data = await placeAndExpire(`key-${RUN}-late-dup`);
+      const paymentId = `pay_latedup${RUN}`;
+      const eventId = `evt_${RUN}_latedup`;
+      await captureWebhook(
+        eventId,
+        paymentId,
+        data.payment.razorpayOrderId,
+        data.payment.amount,
+      ).expect(200);
+
+      const redelivered = await captureWebhook(
+        eventId,
+        paymentId,
+        data.payment.razorpayOrderId,
+        data.payment.amount,
+      ).expect(200);
+      expect((redelivered.body as ApiBody<{ duplicate: boolean }>).data.duplicate).toBe(true);
+
+      const payment = await ctx.prisma.payment.findUnique({
+        where: { providerOrderId: data.payment.razorpayOrderId },
+      });
+      expect(await lateCaptureAuditCount(payment?.id ?? "")).toBe(1);
+    });
+
+    it("does not write a second audit entry when a new event repeats the same payment", async () => {
+      const data = await placeAndExpire(`key-${RUN}-late-repeat`);
+      const paymentId = `pay_laterep${RUN}`;
+      await captureWebhook(
+        `evt_${RUN}_laterep1`,
+        paymentId,
+        data.payment.razorpayOrderId,
+        data.payment.amount,
+      ).expect(200);
+      await captureWebhook(
+        `evt_${RUN}_laterep2`,
+        paymentId,
+        data.payment.razorpayOrderId,
+        data.payment.amount,
+      ).expect(200);
+
+      const payment = await ctx.prisma.payment.findUnique({
+        where: { providerOrderId: data.payment.razorpayOrderId },
+      });
+      expect(await lateCaptureAuditCount(payment?.id ?? "")).toBe(1);
+    });
+
+    it("refuses a second, different payment on the cancelled order and changes nothing", async () => {
+      const data = await placeAndExpire(`key-${RUN}-late-conflict`);
+      const firstId = `pay_latefirst${RUN}`;
+      await captureWebhook(
+        `evt_${RUN}_latefirst`,
+        firstId,
+        data.payment.razorpayOrderId,
+        data.payment.amount,
+      ).expect(200);
+
+      await captureWebhook(
+        `evt_${RUN}_latesecond`,
+        `pay_latesecond${RUN}`,
+        data.payment.razorpayOrderId,
+        data.payment.amount,
+      ).expect(409);
+
+      const payment = await ctx.prisma.payment.findUnique({
+        where: { providerOrderId: data.payment.razorpayOrderId },
+      });
+      expect(payment?.providerPaymentId).toBe(firstId);
+      expect(await lateCaptureAuditCount(payment?.id ?? "")).toBe(1);
+    });
+
+    it("records a late capture reported through the verify route, and still answers 409", async () => {
+      const data = await placeAndExpire(`key-${RUN}-late-verify`);
+      const paymentId = `pay_lateverify${RUN}`;
+      gateway.capture(data.payment.razorpayOrderId, paymentId);
+      const body = {
+        razorpayOrderId: data.payment.razorpayOrderId,
+        razorpayPaymentId: paymentId,
+        razorpaySignature: sign(KEY_SECRET, `${data.payment.razorpayOrderId}|${paymentId}`),
+      };
+      const res = await ctx.http
+        .post(`${API}/checkout/payments/verify`, body, customerToken)
+        .expect(409);
+      expect((res.body as { error: { message: string } }).error.message).toContain(
+        "received and recorded",
+      );
+
+      const order = await ctx.prisma.order.findUnique({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order?.status).toBe("CANCELLED");
+      const payment = await ctx.prisma.payment.findUnique({
+        where: { providerOrderId: data.payment.razorpayOrderId },
+      });
+      expect(payment?.providerPaymentId).toBe(paymentId);
+      expect(payment?.status).toBe("CAPTURED");
+      expect(await lateCaptureAuditCount(payment?.id ?? "")).toBe(1);
+    });
   });
 
   describe("admin order handling", () => {

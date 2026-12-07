@@ -86,6 +86,20 @@ export class PaymentsService {
         });
         return "already_paid";
       }
+      if (order.status === "CANCELLED" && payment.providerPaymentId === null) {
+        // The payment window expired and the stock was released before this capture arrived. The money
+        // is real, so record it against the payment. Refunds need that record. The order stays cancelled,
+        // and stock and coupon use are not touched.
+        await this.recordLateCapture(tx, {
+          paymentId: payment.id,
+          orderNumber: order.orderNumber,
+          amount: payment.amount.toFixed(2),
+          providerPaymentId: input.providerPaymentId,
+          paymentStatus: input.paymentStatus,
+          method: input.method,
+        });
+        return "order_closed";
+      }
       if (order.status !== "PENDING_PAYMENT") {
         return "order_closed";
       }
@@ -228,6 +242,49 @@ export class PaymentsService {
       paymentStatus: "CAPTURED",
       method: entity.method,
     });
+  }
+
+  /**
+   * Records a capture on a cancelled order: the payment reference, its status, and one audit entry.
+   * Runs in the caller's transaction, so the record and the audit entry commit together.
+   */
+  private async recordLateCapture(
+    tx: Prisma.TransactionClient,
+    capture: {
+      paymentId: string;
+      orderNumber: string;
+      amount: string;
+      providerPaymentId: string;
+      paymentStatus: "AUTHORIZED" | "CAPTURED";
+      method: string | undefined;
+    },
+  ): Promise<void> {
+    await tx.payment.update({
+      where: { id: capture.paymentId },
+      data: {
+        providerPaymentId: capture.providerPaymentId,
+        status: capture.paymentStatus,
+        method: capture.method ?? null,
+        signatureVerifiedAt: new Date(),
+        failureReason: null,
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorId: null,
+        action: "payment.captured_after_close",
+        entityType: "Payment",
+        entityId: capture.paymentId,
+        changes: {
+          orderNumber: capture.orderNumber,
+          providerPaymentId: capture.providerPaymentId,
+          paymentStatus: capture.paymentStatus,
+          amount: capture.amount,
+          method: capture.method ?? null,
+        },
+      },
+    });
+    this.logger.warn(`Capture recorded on cancelled order ${capture.orderNumber}`);
   }
 
   private async handleFailed(entity: RazorpayPaymentEntity): Promise<void> {

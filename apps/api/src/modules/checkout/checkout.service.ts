@@ -268,8 +268,16 @@ export class CheckoutService {
       method: confirmed.method,
     });
     if (outcome === "order_closed") {
+      // Only a capture on a cancelled order is recorded. Any other closed order is not, so the message
+      // must not claim it was.
+      const recorded = await this.prisma.payment.findUnique({
+        where: { providerOrderId: dto.razorpayOrderId },
+        select: { providerPaymentId: true },
+      });
       throw new ConflictException(
-        "This order has expired and its stock was released. Contact support with your payment reference.",
+        recorded?.providerPaymentId === dto.razorpayPaymentId
+          ? "Your payment was received and recorded, but this order has closed because its payment window expired. Please contact support with your payment reference."
+          : "Your payment was received, but this order is closed and could not be recorded automatically. Please contact support with your payment reference.",
       );
     }
 

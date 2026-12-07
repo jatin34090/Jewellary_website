@@ -15,6 +15,7 @@ import {
   type PaymentGateway,
   type RefundPaymentInput,
 } from "../src/modules/payments/razorpay.client";
+import { PaymentsService } from "../src/modules/payments/payments.service";
 
 // Unique per run. Every record and account this suite creates carries it, so cleanup removes only those.
 const RUN = randomUUID().slice(0, 8);
@@ -190,6 +191,48 @@ describe("Refunds API", () => {
     return orderNumber;
   }
 
+  /**
+   * A cancelled order whose payment expired, then got a capture after cancellation. The capture is
+   * recorded by PaymentsService.applyCapture, the same way the webhook and verify routes record it.
+   */
+  async function cancelledWithLateCapture(label: string): Promise<string> {
+    const user = await ctx.prisma.user
+      .findUnique({ where: { email: customerEmail }, select: { id: true } })
+      .then(
+        (found) =>
+          found ??
+          ctx.prisma.user.create({
+            data: { email: customerEmail, passwordHash: "not-used", firstName: "Refund" },
+            select: { id: true },
+          }),
+      );
+    const orderNumber = `RF${RUN}${label}`.slice(0, 20);
+    const providerOrderId = `order_ref_${RUN}_${label}`;
+    const order = await ctx.prisma.order.create({
+      data: {
+        orderNumber,
+        userId: user.id,
+        status: "CANCELLED",
+        subtotal: "1000.00",
+        totalAmount: "1000.00",
+        shippingAddress: { fullName: "Test" },
+        cancelledAt: new Date(),
+        payments: {
+          create: { providerOrderId, amount: "1000.00", status: "FAILED" },
+        },
+      },
+    });
+    orderIds.push(order.id);
+    const outcome = await ctx.app.get(PaymentsService).applyCapture({
+      providerOrderId,
+      providerPaymentId: `pay_late_${RUN}_${label}`,
+      paymentStatus: "CAPTURED",
+      method: "card",
+    });
+    expect(outcome).toBe("order_closed");
+    return orderNumber;
+  }
+
   async function paymentOf(orderNumber: string) {
     return ctx.prisma.payment.findFirstOrThrow({ where: { order: { orderNumber } } });
   }
@@ -311,6 +354,16 @@ describe("Refunds API", () => {
       expect((res.body as ApiBody<RefundBody>).data.amount).toBe("1000.00");
       const order = await ctx.prisma.order.findUniqueOrThrow({ where: { orderNumber: number } });
       expect(order.status).toBe("REFUNDED");
+    });
+
+    it("refunds a payment that was captured after the order was cancelled", async () => {
+      const number = await cancelledWithLateCapture("late");
+      await issue(number, { reason: "Paid after the payment window closed" }).expect(201);
+      const order = await ctx.prisma.order.findUniqueOrThrow({ where: { orderNumber: number } });
+      expect(order.status).toBe("REFUNDED");
+      const payment = await paymentOf(number);
+      expect(payment.status).toBe("REFUNDED");
+      expect(payment.providerPaymentId).toBe(`pay_late_${RUN}_late`);
     });
 
     it("refunds a cancelled order that was paid", async () => {
