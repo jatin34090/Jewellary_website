@@ -23,6 +23,10 @@ async function bootstrap(): Promise<void> {
   }
 
   await app.listen(env.port, env.host);
+  // Operators check the proxy topology against these values. The key itself is never printed.
+  logger.log(
+    `Trusted proxy hops: ${env.trustProxy}. Service identity: ${env.internalServiceKey === null ? "disabled" : "enabled"}. Service ceiling: ${env.serviceRateLimitPerMinute} per minute.`,
+  );
   logger.log(`API listening on http://${env.host}:${env.port}/${API_PREFIX}`);
   if (env.swaggerEnabled) {
     logger.log(`Swagger docs at http://${env.host}:${env.port}/${SWAGGER_PATH}`);

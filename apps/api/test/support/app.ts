@@ -34,13 +34,18 @@ export interface TestContextOptions {
   gateway?: PaymentGateway;
   /** Test-only settings applied on top of .env.test, such as fake payment keys for one suite. */
   env?: Record<string, string>;
+  /**
+   * Proxy hops the app trusts. Defaults to 1, which matches the helper's X-Forwarded-For headers.
+   * Proxy-chain tests set this to match the real chain they build (see proxy-chain.ts).
+   */
+  trustProxy?: number;
 }
 
 export async function createTestContext(options: TestContextOptions = {}): Promise<TestContext> {
   // Points process.env at the dedicated test database and refuses anything else. The development
   // .env is never read here, so tests cannot reach development data or real courier and payment keys.
   applyTestEnv(options.env);
-  const env = { ...loadEnv(), trustProxy: 1 };
+  const env = { ...loadEnv(), trustProxy: options.trustProxy ?? 1 };
   const prisma = createPrismaClient(env.databaseUrl, { maxConnections: 2 });
 
   let builder = Test.createTestingModule({ imports: [AppModule] });

@@ -122,8 +122,9 @@ Test counts shown in phase notes are historical, recorded at the end of that pha
 ## Phase 7 — Performance and security
 
 - [x] 7.1 Redis foundation: optional `REDIS_URL`, shared client, readiness check when configured, liveness independent. Verified by tests against an isolated test Redis (127.0.0.1:6381) and with Redis unavailable.
+- [x] 7.2 Trusted proxy and client identity: required `TRUST_PROXY_HOPS` in production; public identity from `req.ip` only; server-only storefront service key with constant-time comparison; one aggregate service ceiling (`SERVICE_RATE_LIMIT_PER_MINUTE`, default 600) plus per-route limits. Verified by proxy-chain, spoofed-header, service-identity and configuration tests, and a manual browser-bundle check (not automated). Nginx header stripping is a Phase 8 requirement.
 - [ ] Redis caching and invalidation
-- [ ] Rate limiting
+- [ ] Rate limiting: distributed storage and user-level limits (7.3)
 - [ ] Background workers (BullMQ)
 - [ ] Security hardening
 - [ ] Logging

@@ -21,13 +21,32 @@ export interface FetchOptions {
   revalidate?: number;
 }
 
+/** Header the API uses to recognise this server as the storefront service. */
+const INTERNAL_KEY_HEADER = "x-internal-service-key";
+
+/**
+ * Where a server-side request goes, and the headers it carries. The service key is sent only when
+ * both the internal URL and the key are configured, and only to that internal URL. Without the
+ * internal URL, the request uses the public address with no key, so the key never travels over a
+ * public path. The key is read per request and is never logged or returned.
+ */
+function serverRequestTarget(): { base: string; headers: Record<string, string> } {
+  const internalUrl = process.env["API_INTERNAL_URL"]?.trim();
+  const serviceKey = process.env["INTERNAL_SERVICE_KEY"]?.trim();
+  if (internalUrl && serviceKey) {
+    return { base: internalUrl, headers: { [INTERNAL_KEY_HEADER]: serviceKey } };
+  }
+  return { base: SERVER_API_BASE_URL, headers: {} };
+}
+
 /**
  * GET from the API and unwrap the `{ success, data }` envelope.
  * Throws ApiError for HTTP or envelope errors. Use apiGetOrNull() when a 404 is an expected outcome.
  */
 export async function apiGet<T>(path: string, options: FetchOptions = {}): Promise<T> {
-  const response = await fetch(`${SERVER_API_BASE_URL}${path}`, {
-    headers: { Accept: "application/json" },
+  const target = serverRequestTarget();
+  const response = await fetch(`${target.base}${path}`, {
+    headers: { Accept: "application/json", ...target.headers },
     next: { revalidate: options.revalidate ?? 60 },
   });
 

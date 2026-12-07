@@ -256,6 +256,34 @@ Redis is optional. Set `REDIS_URL` in the root `.env` to enable it, or leave it 
 
 Nothing uses Redis for caching or rate limits yet. Those come in later phases.
 
+## Reverse proxy and service identity
+
+**Client IPs.** Rate limits are keyed by the client IP that Express resolves (`req.ip`). The API never reads `X-Forwarded-For` or other forwarding headers directly. `TRUST_PROXY_HOPS` says how many proxies sit in front of the API and append to `X-Forwarded-For`:
+
+| Topology                                            | `TRUST_PROXY_HOPS` |
+| --------------------------------------------------- | ------------------ |
+| API reached directly (local development)            | `0`                |
+| One Nginx in front of the API (planned for Phase 8) | `1`                |
+
+- **Production must set it explicitly.** The API refuses to start in production without it, and rejects values outside 0 to 5.
+- **Match the real chain.** A value higher than the number of real proxies trusts a header the client wrote. A value of `1` with no proxy at all lets any client choose its own address. A value of `0` behind a proxy makes every visitor share the proxy's address.
+- The startup log shows the hop count, so it can be checked against the deployment.
+
+**Storefront server requests.** Server-side rendering calls the API from the storefront server, not from a browser. Those requests carry a static service key, `X-Internal-Service-Key`, when the storefront has `API_INTERNAL_URL` and `INTERNAL_SERVICE_KEY` set:
+
+- The key is server-only. The storefront reads the same `INTERNAL_SERVICE_KEY` name from its own server environment, and the value must match the API's. It is not a `NEXT_PUBLIC_` variable, and browser code cannot import the internal client. The browser bundle was checked by hand, once, with a production build: a sentinel key value was absent from every client chunk. This check is manual and not automated.
+- It is compared in constant time. A missing, empty, wrong or repeated key is an ordinary public request.
+- Any `Authorization` header makes a request a user request, even with a valid key.
+- The key never changes authentication, role checks or ownership checks. A service request cannot reach an admin route without a user's token and role.
+- The key is never logged or returned, including in health responses and errors.
+- Sessions record the public client IP. They never record the service identity.
+
+**Limits for service requests.** All storefront server requests share one ceiling, `SERVICE_RATE_LIMIT_PER_MINUTE` (default 600, a starting point). Per-route limits still apply to them, so the effective limit for a route is the lower of the two. Public clients keep their existing limits and never touch the service ceiling.
+
+**Proxy requirements (Phase 8).** The reverse proxy must remove any client-supplied `X-Internal-Service-Key` header, and must append its client address to `X-Forwarded-For` (`proxy_add_x_forwarded_for`). Without the removal, a client that learned the key could claim the service identity. The Nginx configuration is not written yet.
+
+**Known limits.** Authenticated users are not rate-limited by user ID yet. That moves to Phase 7.3, after authentication. The key is static, so rotating it means restarting the API and the storefront together.
+
 ## Database migrations: a warning
 
 The `searchVector` column and its GIN index are maintained by a hand-written migration, because Prisma cannot model generated `tsvector` columns. When you run `pnpm db:migrate`, Prisma may propose dropping them. Remove those statements from the new migration before you apply it, or full-text search breaks.

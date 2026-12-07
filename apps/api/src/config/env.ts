@@ -12,9 +12,14 @@ export interface Env {
   refreshTokenTtlDays: number;
   cookieSecure: boolean;
   swaggerEnabled: boolean;
+  /** Number of reverse proxies that append to X-Forwarded-For. Required in production. */
   trustProxy: number;
   /** Redis connection string, or null when Redis is not configured. Never log this value. */
   redisUrl: string | null;
+  /** Static key the storefront server sends to identify itself. Null when not configured. Never log it. */
+  internalServiceKey: string | null;
+  /** Ceiling for all requests from the storefront service identity, counted across every route. */
+  serviceRateLimitPerMinute: number;
 }
 
 const NODE_ENVS = ["development", "test", "production"] as const;
@@ -101,6 +106,27 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     }
   }
 
+  // Production must state its proxy topology. A silent default of 0 is wrong behind a reverse proxy
+  // (every visitor would share the proxy's address), and a wrong non-zero value trusts forged headers.
+  if (nodeEnv === "production" && (source["TRUST_PROXY_HOPS"]?.trim() ?? "") === "") {
+    problems.push(
+      "TRUST_PROXY_HOPS is required in production: set 0 when nothing is in front of the API, or the number of reverse proxies that append to X-Forwarded-For",
+    );
+  }
+
+  // Optional. When set, it must be long and must not be the JWT secret. Problems never echo the value.
+  const internalKeyRaw = source["INTERNAL_SERVICE_KEY"]?.trim() ?? "";
+  let internalServiceKey: string | null = null;
+  if (internalKeyRaw !== "") {
+    if (internalKeyRaw.length < 32) {
+      problems.push("INTERNAL_SERVICE_KEY must be at least 32 characters");
+    } else if (internalKeyRaw === jwtAccessSecret) {
+      problems.push("INTERNAL_SERVICE_KEY must differ from JWT_ACCESS_SECRET");
+    } else {
+      internalServiceKey = internalKeyRaw;
+    }
+  }
+
   const env: Env = {
     nodeEnv,
     // Loopback by default. The Docker image sets API_HOST=0.0.0.0 so the published port works.
@@ -115,6 +141,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     swaggerEnabled: readBool("SWAGGER_ENABLED", nodeEnv !== "production"),
     trustProxy: readInt("TRUST_PROXY_HOPS", 0, 0, 5),
     redisUrl,
+    internalServiceKey,
+    serviceRateLimitPerMinute: readInt("SERVICE_RATE_LIMIT_PER_MINUTE", 600, 1, 100_000),
   };
 
   if (problems.length > 0) {

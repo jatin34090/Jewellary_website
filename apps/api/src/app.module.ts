@@ -1,9 +1,16 @@
 import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { JwtModule } from "@nestjs/jwt";
-import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { ThrottlerGuard, ThrottlerModule, type ThrottlerModuleOptions } from "@nestjs/throttler";
+import type { Request } from "express";
 
-import { ConfigModule } from "./config/config.module";
+import { ConfigModule, ENV } from "./config/config.module";
+import type { Env } from "./config/env";
+import {
+  isServiceRequest,
+  requestTracker,
+  serviceTracker,
+} from "./common/identity/client-identity";
 import { JwtAuthGuard } from "./common/auth/jwt-auth.guard";
 import { RolesGuard } from "./common/auth/roles.guard";
 import { HttpExceptionFilter } from "./common/filters/http-exception.filter";
@@ -33,10 +40,37 @@ import { PrismaModule } from "./prisma/prisma.module";
   imports: [
     ConfigModule,
     PrismaModule,
-    // Default limit for every route. Auth routes set stricter limits with @Throttle().
-    // Counters are in memory for now; they move to Redis in Phase 7 so limits hold across instances.
-    ThrottlerModule.forRoot({
-      throttlers: [{ name: "default", ttl: 60_000, limit: 120 }],
+    // Two counters. "default" is per route and per client: public clients keep 120 per minute, and
+    // routes with @Throttle() keep their stricter limits. Service traffic (the storefront server) is
+    // counted per route too, and also against "service", one aggregate ceiling across all routes.
+    // Counters are in memory for now; they move to Redis in Phase 7.3 so limits hold across instances.
+    ThrottlerModule.forRootAsync({
+      inject: [ENV],
+      useFactory: (env: Env): ThrottlerModuleOptions => ({
+        throttlers: [
+          {
+            name: "default",
+            ttl: 60_000,
+            limit: 120,
+            getTracker: (req) =>
+              Promise.resolve(requestTracker(req as Request, env.internalServiceKey)),
+          },
+          {
+            name: "service",
+            ttl: 60_000,
+            limit: env.serviceRateLimitPerMinute,
+            // Only service requests are counted here. Public clients never touch this counter.
+            skipIf: (context) =>
+              !isServiceRequest(
+                context.switchToHttp().getRequest<Request>(),
+                env.internalServiceKey,
+              ),
+            // One constant tracker and one key that omits the route: a single aggregate counter.
+            getTracker: () => Promise.resolve(serviceTracker()),
+            generateKey: (_context, suffix, name) => `${name}:aggregate:${suffix}`,
+          },
+        ],
+      }),
     }),
     JwtModule.register({}),
     HealthModule,

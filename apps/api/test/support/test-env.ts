@@ -21,6 +21,10 @@ const EXTERNAL_KEYS = [
   "CLOUDINARY_UPLOAD_FOLDER",
   // Cleared before the test value is applied, so a Redis URL from the shell never reaches a test.
   "REDIS_URL",
+  // Per-suite settings. Cleared so one suite's service key or ceiling cannot leak into the next.
+  "INTERNAL_SERVICE_KEY",
+  "SERVICE_RATE_LIMIT_PER_MINUTE",
+  "TRUST_PROXY_HOPS",
 ];
 
 /**
