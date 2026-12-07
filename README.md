@@ -206,6 +206,56 @@ Remove-Item Env:DATABASE_URL
 
 Then run the suites with `pnpm --filter @jewellery/api test`. Each run tags its accounts with a unique identifier and removes only those.
 
+### Isolated test Redis
+
+The Redis tests use their own Redis, separate from the development one. It has no data volume and listens only on `127.0.0.1:6381`.
+
+Add these lines to `apps/api/.env.test`. Use a password of your own, and keep it out of shell history:
+
+```
+REDIS_TEST_PASSWORD=<choose-a-password>
+REDIS_URL=redis://:<the-same-password>@127.0.0.1:6381/0
+```
+
+Start and stop it from the repository root:
+
+```bash
+docker compose -f docker-compose.test.yml --env-file apps/api/.env.test up -d --wait
+```
+
+```bash
+docker compose -f docker-compose.test.yml --env-file apps/api/.env.test stop
+```
+
+The test suites refuse any Redis endpoint except `127.0.0.1:6381` (the test Redis) and `127.0.0.1:6382`. Port 6382 is deliberately closed. The unavailable-Redis tests use it. Every key a test writes starts with `test:<run-id>:`, and cleanup deletes only those keys. Tests never flush a database.
+
+To check that the suites pass without Redis, copy `.env.test` to a file that has no `REDIS_URL` line, then point the suites at that copy for one run:
+
+```bash
+JEWELLERY_TEST_ENV_FILE=/path/to/copy/of/env.test pnpm --filter @jewellery/api test
+```
+
+The copy still must name a database ending in `_test`.
+
+To check the API's behaviour when the test Redis is unavailable, stop the test Redis and set `JEWELLERY_TEST_REDIS_DOWN=1` for one run:
+
+```bash
+JEWELLERY_TEST_REDIS_DOWN=1 pnpm --filter @jewellery/api test
+```
+
+The live-Redis tests are then skipped on purpose, and the tests that expect an unreachable Redis still run. Without this flag, a stopped test Redis makes the live-Redis tests fail, so a missing Redis is never skipped silently.
+
+## Redis (optional)
+
+Redis is optional. Set `REDIS_URL` in the root `.env` to enable it, or leave it empty to run the API without Redis. The format is `redis://:<password>@<host>:<port>/0`, or `rediss://` for TLS. Keep the password only in `.env`, never in committed files, logs or screenshots. The development Redis from `pnpm infra:up` listens on `127.0.0.1:6380`.
+
+- **Startup:** the API starts with or without Redis. If Redis is configured but unreachable, the API waits at most two seconds for the first connection, then keeps retrying in the background.
+- **Readiness:** `GET /api/v1/health` checks Redis only when `REDIS_URL` is set. If it does not answer PING within one second, readiness returns 503. Unset Redis is reported as "not configured" and does not fail readiness.
+- **Liveness:** `GET /api/v1/health/live` never checks Redis.
+- **Failures:** commands fail immediately while Redis is disconnected, rather than waiting. Reconnection backs off up to five seconds.
+
+Nothing uses Redis for caching or rate limits yet. Those come in later phases.
+
 ## Database migrations: a warning
 
 The `searchVector` column and its GIN index are maintained by a hand-written migration, because Prisma cannot model generated `tsvector` columns. When you run `pnpm db:migrate`, Prisma may propose dropping them. Remove those statements from the new migration before you apply it, or full-text search breaks.

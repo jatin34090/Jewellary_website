@@ -121,6 +121,7 @@ Test counts shown in phase notes are historical, recorded at the end of that pha
 
 ## Phase 7 — Performance and security
 
+- [x] 7.1 Redis foundation: optional `REDIS_URL`, shared client, readiness check when configured, liveness independent. Verified by tests against an isolated test Redis (127.0.0.1:6381) and with Redis unavailable.
 - [ ] Redis caching and invalidation
 - [ ] Rate limiting
 - [ ] Background workers (BullMQ)

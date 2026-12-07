@@ -13,9 +13,12 @@ export interface Env {
   cookieSecure: boolean;
   swaggerEnabled: boolean;
   trustProxy: number;
+  /** Redis connection string, or null when Redis is not configured. Never log this value. */
+  redisUrl: string | null;
 }
 
 const NODE_ENVS = ["development", "test", "production"] as const;
+const REDIS_PROTOCOLS = ["redis:", "rediss:"];
 
 /**
  * Loads the repo-root .env for local development. In production the variables are
@@ -81,6 +84,23 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
 
+  // Optional. Empty or unset means Redis is disabled and the API runs without it.
+  // Problems are reported without echoing the value, because it contains the password.
+  const redisRaw = source["REDIS_URL"]?.trim() ?? "";
+  let redisUrl: string | null = null;
+  if (redisRaw !== "") {
+    try {
+      const parsed = new URL(redisRaw);
+      if (!REDIS_PROTOCOLS.includes(parsed.protocol) || parsed.hostname === "") {
+        problems.push("REDIS_URL must be a redis:// or rediss:// URL with a host");
+      } else {
+        redisUrl = redisRaw;
+      }
+    } catch {
+      problems.push("REDIS_URL must be a redis:// or rediss:// URL with a host");
+    }
+  }
+
   const env: Env = {
     nodeEnv,
     // Loopback by default. The Docker image sets API_HOST=0.0.0.0 so the published port works.
@@ -94,6 +114,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     cookieSecure: readBool("COOKIE_SECURE", nodeEnv === "production"),
     swaggerEnabled: readBool("SWAGGER_ENABLED", nodeEnv !== "production"),
     trustProxy: readInt("TRUST_PROXY_HOPS", 0, 0, 5),
+    redisUrl,
   };
 
   if (problems.length > 0) {

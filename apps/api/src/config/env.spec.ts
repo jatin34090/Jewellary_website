@@ -46,6 +46,33 @@ describe("loadEnv", () => {
     expect(message).toContain("NODE_ENV must be");
   });
 
+  it("leaves Redis disabled when REDIS_URL is unset or empty", () => {
+    expect(loadEnv({ ...VALID }).redisUrl).toBeNull();
+    expect(loadEnv({ ...VALID, REDIS_URL: "   " }).redisUrl).toBeNull();
+  });
+
+  it("accepts a redis:// or rediss:// URL", () => {
+    const url = "redis://:example-pass@127.0.0.1:6381/0";
+    expect(loadEnv({ ...VALID, REDIS_URL: url }).redisUrl).toBe(url);
+    expect(loadEnv({ ...VALID, REDIS_URL: "rediss://h.example.com:6380" }).redisUrl).toBe(
+      "rediss://h.example.com:6380",
+    );
+  });
+
+  it("rejects a Redis URL with the wrong scheme or no host, without echoing it", () => {
+    const secret = "super-secret-value";
+    for (const bad of [`http://:${secret}@127.0.0.1:6381`, `redis://:${secret}@`, "not a url"]) {
+      let message = "";
+      try {
+        loadEnv({ ...VALID, REDIS_URL: bad });
+      } catch (error) {
+        message = error instanceof Error ? error.message : "";
+      }
+      expect(message).toContain("REDIS_URL must be a redis:// or rediss:// URL");
+      expect(message).not.toContain(secret);
+    }
+  });
+
   it("parses a comma-separated list of CORS origins", () => {
     const env = loadEnv({
       ...VALID,

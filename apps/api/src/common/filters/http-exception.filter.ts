@@ -18,6 +18,8 @@ export interface ErrorEnvelope {
     path: string;
     timestamp: string;
   };
+  /** Present only when a handler supplies a safe result to return with the error (readiness checks). */
+  data?: unknown;
 }
 
 const STATUS_CODES: Partial<Record<number, string>> = {
@@ -59,6 +61,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
         }
       }
 
+      const data =
+        typeof body === "object" && "data" in body ? (body as { data?: unknown }).data : undefined;
+
       const envelope: ErrorEnvelope = {
         success: false,
         error: {
@@ -68,6 +73,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
           path: request.url,
           timestamp,
         },
+        ...(data !== undefined ? { data } : {}),
       };
       response.status(status).json(envelope);
       return;

@@ -88,8 +88,12 @@ describe("Auth API", () => {
   });
 
   it("reports database readiness on /health", async () => {
-    const res = await api().get(`/${API_PREFIX}/health`).expect(200);
-    expect(res.body).toMatchObject({ success: true, data: { status: "ok" } });
+    // Overall readiness is 200 when Redis answers and 503 when a configured Redis does not. This test
+    // only checks the database indicator, which must be up in both cases.
+    const res = await api().get(`/${API_PREFIX}/health`);
+    expect([200, 503]).toContain(res.status);
+    const body = res.body as { data?: { info?: Record<string, { status: string }> } };
+    expect(body.data?.info?.["database"]?.status).toBe("up");
   });
 
   it("registers a customer, returns a token, and never exposes the password hash", async () => {
