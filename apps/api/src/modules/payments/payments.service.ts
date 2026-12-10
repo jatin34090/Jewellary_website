@@ -18,12 +18,18 @@ import { verifyCheckoutSignature, verifyWebhookSignature } from "./signatures";
 
 export type CaptureOutcome = "paid" | "already_paid" | "order_closed";
 
+/** Formats an amount in paise as rupees for notes and audit text, for example 1500 -> "15.00". */
+function formatPaise(paise: number): string {
+  return (paise / 100).toFixed(2);
+}
+
 interface RazorpayPaymentEntity {
   id: string;
   order_id: string;
   amount: number;
   status?: string;
   method?: string;
+  currency?: string;
   error_description?: string | null;
 }
 
@@ -226,12 +232,13 @@ export class PaymentsService {
       return;
     }
 
-    // Never mark an order paid for a different amount than we charged for.
-    if (entity.amount !== toPaise(payment.amount)) {
-      this.logger.error(`Amount mismatch on captured payment for order ${entity.order_id}`);
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: { status: "FAILED", failureReason: "Captured amount did not match the order total" },
+    // Never mark an order paid for a different amount or currency than we charged for. A missing
+    // currency counts as a mismatch: Razorpay always sends one, so its absence is not a valid capture.
+    const expectedPaise = toPaise(payment.amount);
+    if (entity.amount !== expectedPaise || entity.currency !== payment.currency) {
+      await this.recordMismatchedCapture(payment.id, entity, {
+        paise: expectedPaise,
+        currency: payment.currency,
       });
       return;
     }
@@ -285,6 +292,104 @@ export class PaymentsService {
       },
     });
     this.logger.warn(`Capture recorded on cancelled order ${capture.orderNumber}`);
+  }
+
+  /**
+   * Records a captured payment whose amount or currency does not match the order. The order is never
+   * marked paid. Money was taken, so the capture is kept for manual reconciliation:
+   * - No payment id recorded yet: record it as CAPTURED with a note, and audit it.
+   * - The same payment id is already recorded: nothing to do (a repeat delivery).
+   * - A different payment id is already recorded: keep the original, and flag this one for review.
+   * The guarded update never overwrites a recorded payment id or downgrades a captured payment.
+   */
+  private async recordMismatchedCapture(
+    paymentId: string,
+    entity: RazorpayPaymentEntity,
+    expected: { paise: number; currency: string },
+  ): Promise<void> {
+    const capturedCurrency = entity.currency ?? "(no currency)";
+    const reason =
+      `Captured ${formatPaise(entity.amount)} ${capturedCurrency} did not match ` +
+      `the order total ${formatPaise(expected.paise)} ${expected.currency}`;
+
+    await this.prisma.$transaction(async (tx) => {
+      const current = await tx.payment.findUnique({
+        where: { id: paymentId },
+        select: {
+          providerPaymentId: true,
+          order: { select: { orderNumber: true, status: true } },
+        },
+      });
+      if (!current) return;
+      if (current.providerPaymentId === entity.id) return;
+
+      const details = {
+        orderNumber: current.order.orderNumber,
+        orderStatus: current.order.status,
+        capturedPaymentId: entity.id,
+        capturedAmountPaise: entity.amount,
+        capturedCurrency: entity.currency ?? null,
+        expectedAmountPaise: expected.paise,
+        expectedCurrency: expected.currency,
+      };
+
+      if (current.providerPaymentId !== null) {
+        const alreadyFlagged = await tx.auditLog.findFirst({
+          where: {
+            action: "payment.second_capture_flagged",
+            entityId: paymentId,
+            changes: { path: ["capturedPaymentId"], equals: entity.id },
+          },
+          select: { id: true },
+        });
+        if (alreadyFlagged) return;
+        await tx.auditLog.create({
+          data: {
+            actorId: null,
+            action: "payment.second_capture_flagged",
+            entityType: "Payment",
+            entityId: paymentId,
+            changes: { ...details, recordedPaymentId: current.providerPaymentId },
+          },
+        });
+        this.logger.error(
+          `Second captured payment on order ${current.order.orderNumber} flagged for review`,
+        );
+        return;
+      }
+
+      const moved = await tx.payment.updateMany({
+        where: {
+          id: paymentId,
+          providerPaymentId: null,
+          status: { notIn: ["CAPTURED", "REFUNDED"] },
+        },
+        data: {
+          providerPaymentId: entity.id,
+          status: "CAPTURED",
+          method: entity.method ?? null,
+          failureReason: reason.slice(0, 500),
+        },
+      });
+      if (moved.count === 0) {
+        // Another capture changed this payment while we were reading it. Failing here makes Razorpay
+        // redeliver, and the next attempt sees the new state.
+        throw new ConflictException("Payment changed while recording a mismatched capture");
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId: null,
+          action: "payment.amount_mismatch",
+          entityType: "Payment",
+          entityId: paymentId,
+          changes: details,
+        },
+      });
+      this.logger.error(
+        `Amount or currency mismatch recorded for order ${current.order.orderNumber}`,
+      );
+    });
   }
 
   private async handleFailed(entity: RazorpayPaymentEntity): Promise<void> {

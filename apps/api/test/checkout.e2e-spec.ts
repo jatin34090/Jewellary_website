@@ -463,7 +463,11 @@ describe("Checkout, payments and fulfilment", () => {
 
   describe("webhooks", () => {
     function webhookBody(event: string, entity: Record<string, unknown>): string {
-      return JSON.stringify({ event, payload: { payment: { entity } } });
+      // Razorpay always sends a currency. Tests use INR unless a case says otherwise.
+      return JSON.stringify({
+        event,
+        payload: { payment: { entity: { currency: "INR", ...entity } } },
+      });
     }
 
     it("rejects a webhook with a bad signature", async () => {
@@ -558,7 +562,9 @@ describe("Checkout, payments and fulfilment", () => {
       const payment = await ctx.prisma.payment.findUnique({
         where: { providerOrderId: data.payment.razorpayOrderId },
       });
-      expect(payment?.status).toBe("FAILED");
+      expect(payment?.status).toBe("CAPTURED");
+      expect(payment?.providerPaymentId).toBe(`pay_bad${RUN}`);
+      expect(payment?.failureReason).toContain("did not match the order total");
     });
   });
 
@@ -622,7 +628,13 @@ describe("Checkout, payments and fulfilment", () => {
         event: "payment.captured",
         payload: {
           payment: {
-            entity: { id: paymentId, order_id: razorpayOrderId, amount, method: "upi" },
+            entity: {
+              id: paymentId,
+              order_id: razorpayOrderId,
+              amount,
+              currency: "INR",
+              method: "upi",
+            },
           },
         },
       });
@@ -767,6 +779,266 @@ describe("Checkout, payments and fulfilment", () => {
       expect(payment?.providerPaymentId).toBe(paymentId);
       expect(payment?.status).toBe("CAPTURED");
       expect(await lateCaptureAuditCount(payment?.id ?? "")).toBe(1);
+    });
+
+    async function auditCount(action: string, paymentId: string): Promise<number> {
+      return ctx.prisma.auditLog.count({ where: { action, entityId: paymentId } });
+    }
+
+    async function placePending(key: string, productId: string) {
+      const placed = await placeOrder(customerToken, [{ productId, quantity: 1 }], key).expect(201);
+      const data = (placed.body as ApiBody<CheckoutOrderData>).data;
+      createdOrderNumbers.push(data.order.orderNumber);
+      return data;
+    }
+
+    async function paymentByOrder(razorpayOrderId: string) {
+      return ctx.prisma.payment.findUniqueOrThrow({ where: { providerOrderId: razorpayOrderId } });
+    }
+
+    it("records a mismatched capture, keeps the order pending and audits the amounts", async () => {
+      const data = await placePending(`key-${RUN}-mm-record`, productC);
+      const paymentId = `pay_mmrec${RUN}`;
+      await captureWebhook(`evt_${RUN}_mmrec`, paymentId, data.payment.razorpayOrderId, 100).expect(
+        200,
+      );
+
+      const order = await ctx.prisma.order.findUniqueOrThrow({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order.status).toBe("PENDING_PAYMENT");
+      expect(order.paidAt).toBeNull();
+      const payment = await paymentByOrder(data.payment.razorpayOrderId);
+      expect(payment.providerPaymentId).toBe(paymentId);
+      expect(payment.status).toBe("CAPTURED");
+      expect(payment.failureReason).toContain("did not match the order total");
+      expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(1);
+
+      const audit = await ctx.prisma.auditLog.findFirstOrThrow({
+        where: { action: "payment.amount_mismatch", entityId: payment.id },
+      });
+      expect(audit.changes).toMatchObject({
+        capturedPaymentId: paymentId,
+        capturedAmountPaise: 100,
+        expectedAmountPaise: Math.round(Number(data.order.total) * 100),
+        capturedCurrency: "INR",
+      });
+    });
+
+    it("writes no second audit entry when the same event is redelivered or the same payment repeats", async () => {
+      const data = await placePending(`key-${RUN}-mm-dup`, productC);
+      const paymentId = `pay_mmdup${RUN}`;
+      const eventId = `evt_${RUN}_mmdup`;
+      await captureWebhook(eventId, paymentId, data.payment.razorpayOrderId, 100).expect(200);
+
+      const redelivered = await captureWebhook(
+        eventId,
+        paymentId,
+        data.payment.razorpayOrderId,
+        100,
+      ).expect(200);
+      expect((redelivered.body as ApiBody<{ duplicate: boolean }>).data.duplicate).toBe(true);
+      await captureWebhook(
+        `evt_${RUN}_mmdup2`,
+        paymentId,
+        data.payment.razorpayOrderId,
+        100,
+      ).expect(200);
+
+      const payment = await paymentByOrder(data.payment.razorpayOrderId);
+      expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(1);
+    });
+
+    it("flags a different mismatched payment on a paid order without touching the paid payment", async () => {
+      const data = await placePending(`key-${RUN}-mm-paid`, productC);
+      const goodId = `pay_mmgood${RUN}`;
+      gateway.capture(data.payment.razorpayOrderId, goodId);
+      await ctx.http
+        .post(
+          `${API}/checkout/payments/verify`,
+          {
+            razorpayOrderId: data.payment.razorpayOrderId,
+            razorpayPaymentId: goodId,
+            razorpaySignature: sign(KEY_SECRET, `${data.payment.razorpayOrderId}|${goodId}`),
+          },
+          customerToken,
+        )
+        .expect(200);
+
+      await captureWebhook(
+        `evt_${RUN}_mmpaid`,
+        `pay_mmbad${RUN}`,
+        data.payment.razorpayOrderId,
+        100,
+      ).expect(200);
+      await captureWebhook(
+        `evt_${RUN}_mmpaid2`,
+        `pay_mmbad${RUN}`,
+        data.payment.razorpayOrderId,
+        100,
+      ).expect(200);
+
+      const order = await ctx.prisma.order.findUniqueOrThrow({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order.status).toBe("PAID");
+      const payment = await paymentByOrder(data.payment.razorpayOrderId);
+      expect(payment.providerPaymentId).toBe(goodId);
+      expect(payment.status).toBe("CAPTURED");
+      expect(await auditCount("payment.second_capture_flagged", payment.id)).toBe(1);
+      expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(0);
+    });
+
+    it("keeps a mismatched capture on the cancelled order, and the refundable amount stays at the order total", async () => {
+      const data = await placeAndExpire(`key-${RUN}-mm-expire`);
+      const paymentId = `pay_mmexp${RUN}`;
+      await captureWebhook(`evt_${RUN}_mmexp`, paymentId, data.payment.razorpayOrderId, 100).expect(
+        200,
+      );
+
+      const order = await ctx.prisma.order.findUniqueOrThrow({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order.status).toBe("CANCELLED");
+      const payment = await paymentByOrder(data.payment.razorpayOrderId);
+      expect(payment.providerPaymentId).toBe(paymentId);
+      expect(payment.status).toBe("CAPTURED");
+
+      const summary = await ctx.http
+        .get(`${API}/admin/orders/${data.order.orderNumber}/refunds`, adminToken)
+        .expect(200);
+      expect((summary.body as ApiBody<{ refundable: string }>).data.refundable).toBe(
+        Number(data.order.total).toFixed(2),
+      );
+    });
+
+    it("refuses a different correct-amount capture after a mismatch, and changes nothing", async () => {
+      const data = await placePending(`key-${RUN}-mm-409`, productC);
+      const firstId = `pay_mm409a${RUN}`;
+      await captureWebhook(`evt_${RUN}_mm409a`, firstId, data.payment.razorpayOrderId, 100).expect(
+        200,
+      );
+
+      const correct = data.payment.amount;
+      const body = JSON.stringify({
+        event: "payment.captured",
+        payload: {
+          payment: {
+            entity: {
+              id: `pay_mm409b${RUN}`,
+              order_id: data.payment.razorpayOrderId,
+              amount: correct,
+              currency: "INR",
+              method: "upi",
+            },
+          },
+        },
+      });
+      await request(server())
+        .post(`${API}/webhooks/razorpay`)
+        .set("Content-Type", "application/json")
+        .set({
+          "X-Razorpay-Signature": sign(WEBHOOK_SECRET, body),
+          "X-Razorpay-Event-Id": `evt_${RUN}_mm409b`,
+        })
+        .send(body)
+        .expect(409);
+
+      const payment = await paymentByOrder(data.payment.razorpayOrderId);
+      expect(payment.providerPaymentId).toBe(firstId);
+      expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(1);
+    });
+
+    it("records a capture in a non-INR currency as a mismatch even when the amount matches", async () => {
+      const data = await placePending(`key-${RUN}-mm-usd`, productC);
+      const paymentId = `pay_mmusd${RUN}`;
+      const body = JSON.stringify({
+        event: "payment.captured",
+        payload: {
+          payment: {
+            entity: {
+              id: paymentId,
+              order_id: data.payment.razorpayOrderId,
+              amount: data.payment.amount,
+              currency: "USD",
+              method: "card",
+            },
+          },
+        },
+      });
+      await request(server())
+        .post(`${API}/webhooks/razorpay`)
+        .set("Content-Type", "application/json")
+        .set({
+          "X-Razorpay-Signature": sign(WEBHOOK_SECRET, body),
+          "X-Razorpay-Event-Id": `evt_${RUN}_mmusd`,
+        })
+        .send(body)
+        .expect(200);
+
+      const order = await ctx.prisma.order.findUniqueOrThrow({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order.status).toBe("PENDING_PAYMENT");
+      const payment = await paymentByOrder(data.payment.razorpayOrderId);
+      expect(payment.failureReason).toContain("USD");
+      expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(1);
+    });
+
+    it("treats a capture with no currency as a mismatch and never marks the order paid", async () => {
+      const data = await placePending(`key-${RUN}-mm-nocur`, productC);
+      const paymentId = `pay_mmnocur${RUN}`;
+      const body = JSON.stringify({
+        event: "payment.captured",
+        payload: {
+          payment: {
+            entity: {
+              id: paymentId,
+              order_id: data.payment.razorpayOrderId,
+              amount: data.payment.amount,
+            },
+          },
+        },
+      });
+      await request(server())
+        .post(`${API}/webhooks/razorpay`)
+        .set("Content-Type", "application/json")
+        .set({
+          "X-Razorpay-Signature": sign(WEBHOOK_SECRET, body),
+          "X-Razorpay-Event-Id": `evt_${RUN}_mmnocur`,
+        })
+        .send(body)
+        .expect(200);
+
+      const order = await ctx.prisma.order.findUniqueOrThrow({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order.status).toBe("PENDING_PAYMENT");
+      const payment = await paymentByOrder(data.payment.razorpayOrderId);
+      expect(payment.failureReason).toContain("(no currency)");
+    });
+
+    it("settles two concurrent mismatched deliveries of one payment into one record", async () => {
+      const data = await placePending(`key-${RUN}-mm-race`, productC);
+      const paymentId = `pay_mmrace${RUN}`;
+      const results = await Promise.all([
+        captureWebhook(`evt_${RUN}_mmrace1`, paymentId, data.payment.razorpayOrderId, 100),
+        captureWebhook(`evt_${RUN}_mmrace2`, paymentId, data.payment.razorpayOrderId, 100),
+      ]);
+      for (const result of results) expect([200, 409]).toContain(result.status);
+
+      // Razorpay redelivers any 409, and the retry sees the recorded payment and does nothing.
+      await captureWebhook(
+        `evt_${RUN}_mmrace3`,
+        paymentId,
+        data.payment.razorpayOrderId,
+        100,
+      ).expect(200);
+
+      const payment = await paymentByOrder(data.payment.razorpayOrderId);
+      expect(payment.providerPaymentId).toBe(paymentId);
+      expect(payment.status).toBe("CAPTURED");
+      expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(1);
     });
   });
 
