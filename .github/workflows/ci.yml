@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    # Throwaway services for the test suites. The passwords are not used anywhere else.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: jewellery_test
+          POSTGRES_USER: jewellery_test
+          POSTGRES_PASSWORD: ci-only-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jewellery_test -d jewellery_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting, lint and types
+        run: |
+          pnpm format:check
+          pnpm lint
+          pnpm typecheck
+
+      - name: Build
+        run: pnpm build
+
+      - name: Start the isolated test Redis
+        # The test suites accept only 127.0.0.1:6381 (with a password) and the closed port 6382.
+        run: |
+          docker run -d --name vrinoor-test-redis -p 127.0.0.1:6381:6379 redis:7-alpine redis-server --requirepass ci-only-redis
+          for i in $(seq 1 20); do
+            docker exec vrinoor-test-redis redis-cli -a ci-only-redis ping 2>/dev/null | grep -q PONG && break
+            sleep 1
+          done
+
+      - name: Write the test configuration
+        run: |
+          cat > apps/api/.env.test <<'EOF'
+          DATABASE_URL=postgresql://jewellery_test:ci-only-postgres@127.0.0.1:5432/jewellery_test?schema=public
+          JWT_ACCESS_SECRET=ci-only-access-secret-at-least-32-characters-long
+          NODE_ENV=test
+          CLOUDINARY_CLOUD_NAME=demo
+          CLOUDINARY_API_KEY=ci-only
+          CLOUDINARY_API_SECRET=ci-only
+          CLOUDINARY_UPLOAD_FOLDER=e2e-test
+          REDIS_URL=redis://:ci-only-redis@127.0.0.1:6381/0
+          EOF
+
+      - name: Apply migrations to the test database
+        env:
+          DATABASE_URL: postgresql://jewellery_test:ci-only-postgres@127.0.0.1:5432/jewellery_test?schema=public
+        run: pnpm --filter @jewellery/database db:deploy
+
+      - name: Storefront unit tests
+        run: pnpm --filter @jewellery/storefront test
+
+      - name: API tests
+        run: pnpm --filter @jewellery/api test

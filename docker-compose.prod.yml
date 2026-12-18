@@ -1,0 +1,131 @@
+# Production stack for VRINOOR. It runs beside other projects on the same VPS and shares none of their
+# names, networks, volumes or host ports. Only the two app ports are published, on 127.0.0.1. Host Nginx
+# (a separate site file, see infrastructure/nginx/) forwards the public domain to them.
+#
+# Usage, from the repository root:
+#   docker compose -p vrinoor -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Every value comes from .env.production (see .env.production.example). Nothing here holds a secret.
+
+name: vrinoor
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vrinoor-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env.production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+    volumes:
+      - vrinoor-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - vrinoor-data
+
+  redis:
+    image: redis:7-alpine
+    container_name: vrinoor-redis
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--requirepass",
+        "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.production}",
+      ]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - vrinoor-redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - vrinoor-data
+
+  # One-off job: applies pending Prisma migrations. The API starts only after this succeeds.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: migrate
+    image: vrinoor-migrate:${VRINOOR_VERSION:-local}
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - vrinoor-data
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: runtime
+    image: vrinoor-api:${VRINOOR_VERSION:-local}
+    container_name: vrinoor-api
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      API_HOST: 0.0.0.0
+      API_PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${VRINOOR_API_PORT:-13001}:3001"
+    networks:
+      - vrinoor-data
+      - vrinoor-edge
+
+  storefront:
+    build:
+      context: .
+      dockerfile: apps/storefront/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL in .env.production}
+    image: vrinoor-storefront:${VRINOOR_VERSION:-local}
+    container_name: vrinoor-storefront
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      # Server-side rendering calls the API over the internal network, as a service identity.
+      API_INTERNAL_URL: http://api:3001/api/v1
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?Set INTERNAL_SERVICE_KEY in .env.production}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${VRINOOR_STOREFRONT_PORT:-13000}:3000"
+    networks:
+      - vrinoor-edge
+
+networks:
+  # No route to the internet. Only the API (which has the edge network too) reaches the database and Redis.
+  vrinoor-data:
+    name: vrinoor-data
+    internal: true
+  vrinoor-edge:
+    name: vrinoor-edge
+
+volumes:
+  vrinoor-pgdata:
+    name: vrinoor-pgdata
+  vrinoor-redisdata:
+    name: vrinoor-redisdata

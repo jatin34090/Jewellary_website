@@ -1,0 +1,20 @@
+# Keep secrets, local data, build output and VCS history out of every image build context.
+.git
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/*.tsbuildinfo
+**/coverage
+packages/database/src/generated
+
+# Environment files. Only the committed template may enter a build context.
+.env
+.env.*
+!.env.example
+
+# Local infrastructure and documentation not needed in images.
+docs
+infrastructure
+.github
+*.log
