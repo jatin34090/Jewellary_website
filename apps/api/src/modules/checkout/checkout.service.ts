@@ -251,9 +251,11 @@ export class CheckoutService {
     // The signature proves the browser got this pair from Razorpay. Razorpay itself confirms the
     // order, the amount and the status before the order is marked paid.
     const confirmed = await this.gateway.fetchPayment(dto.razorpayPaymentId);
+    // Orders are charged in INR only. Any other currency is rejected before anything is written.
     if (
       confirmed.orderId !== dto.razorpayOrderId ||
-      confirmed.amount !== toPaise(payment.order.totalAmount)
+      confirmed.amount !== toPaise(payment.order.totalAmount) ||
+      confirmed.currency !== "INR"
     ) {
       throw new BadRequestException("Payment verification failed");
     }

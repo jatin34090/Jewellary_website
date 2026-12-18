@@ -23,6 +23,8 @@ export interface GatewayPayment {
   orderId: string;
   /** Amount in paise. */
   amount: number;
+  /** ISO 4217 code, for example "INR". Always present: the gateway boundary rejects a response without one. */
+  currency: string;
   status: string;
   method?: string | undefined;
 }
@@ -129,13 +131,16 @@ export class RazorpayGateway implements PaymentGateway {
       id: string;
       order_id: string;
       amount: number;
+      currency: string;
       status: string;
       method: string;
     }>;
     if (
       typeof body.id !== "string" ||
       typeof body.order_id !== "string" ||
-      typeof body.amount !== "number"
+      typeof body.amount !== "number" ||
+      typeof body.currency !== "string" ||
+      !/^[A-Z]{3}$/.test(body.currency)
     ) {
       throw new ServiceUnavailableException("Payment provider returned an unexpected response");
     }
@@ -143,6 +148,7 @@ export class RazorpayGateway implements PaymentGateway {
       id: body.id,
       orderId: body.order_id,
       amount: body.amount,
+      currency: body.currency,
       status: body.status ?? "unknown",
       method: body.method,
     };

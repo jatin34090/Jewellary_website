@@ -43,11 +43,12 @@ class FakeGateway implements PaymentGateway {
   }
 
   /** Test helper: records what Razorpay would report for a payment on this order. */
-  capture(orderId: string, paymentId: string, status = "captured"): void {
+  capture(orderId: string, paymentId: string, status = "captured", currency = "INR"): void {
     this.payments.set(paymentId, {
       id: paymentId,
       orderId,
       amount: this.amounts.get(orderId) ?? 0,
+      currency,
       status,
       method: "card",
     });
@@ -459,6 +460,43 @@ describe("Checkout, payments and fulfilment", () => {
       await ctx.http.post(`${API}/checkout/payments/verify`, body, customerToken).expect(200);
       expect(await stockOf(productB)).toEqual(after);
     });
+
+    it("rejects a verified payment in a non-INR currency before anything is written", async () => {
+      // A fresh pending order: the earlier tests in this block have already paid the shared one.
+      const placed = await placeOrder(
+        customerToken,
+        [{ productId: productC, quantity: 1 }],
+        `key-${RUN}-usd-verify`,
+      ).expect(201);
+      const usdData = (placed.body as ApiBody<CheckoutOrderData>).data;
+      createdOrderNumbers.push(usdData.order.orderNumber);
+      const usdOrderId = usdData.payment.razorpayOrderId;
+
+      const paymentId = `pay_usd${RUN}`;
+      gateway.capture(usdOrderId, paymentId, "captured", "USD");
+      const before = await stockOf(productC);
+      await ctx.http
+        .post(
+          `${API}/checkout/payments/verify`,
+          {
+            razorpayOrderId: usdOrderId,
+            razorpayPaymentId: paymentId,
+            razorpaySignature: sign(KEY_SECRET, `${usdOrderId}|${paymentId}`),
+          },
+          customerToken,
+        )
+        .expect(400);
+
+      const order = await ctx.prisma.order.findUnique({
+        where: { orderNumber: usdData.order.orderNumber },
+      });
+      expect(order?.status).toBe("PENDING_PAYMENT");
+      const payment = await ctx.prisma.payment.findUnique({
+        where: { providerOrderId: usdOrderId },
+      });
+      expect(payment?.providerPaymentId).toBeNull();
+      expect(await stockOf(productC)).toEqual(before);
+    });
   });
 
   describe("webhooks", () => {
@@ -466,7 +504,7 @@ describe("Checkout, payments and fulfilment", () => {
       // Razorpay always sends a currency. Tests use INR unless a case says otherwise.
       return JSON.stringify({
         event,
-        payload: { payment: { entity: { currency: "INR", ...entity } } },
+        payload: { payment: { entity: { status: "captured", currency: "INR", ...entity } } },
       });
     }
 
@@ -629,6 +667,7 @@ describe("Checkout, payments and fulfilment", () => {
         payload: {
           payment: {
             entity: {
+              status: "captured",
               id: paymentId,
               order_id: razorpayOrderId,
               amount,
@@ -729,9 +768,10 @@ describe("Checkout, payments and fulfilment", () => {
       expect(await lateCaptureAuditCount(payment?.id ?? "")).toBe(1);
     });
 
-    it("refuses a second, different payment on the cancelled order and changes nothing", async () => {
+    it("flags a second, different payment on the cancelled order and changes nothing else", async () => {
       const data = await placeAndExpire(`key-${RUN}-late-conflict`);
       const firstId = `pay_latefirst${RUN}`;
+      const secondId = `pay_latesecond${RUN}`;
       await captureWebhook(
         `evt_${RUN}_latefirst`,
         firstId,
@@ -741,16 +781,25 @@ describe("Checkout, payments and fulfilment", () => {
 
       await captureWebhook(
         `evt_${RUN}_latesecond`,
-        `pay_latesecond${RUN}`,
+        secondId,
         data.payment.razorpayOrderId,
         data.payment.amount,
-      ).expect(409);
+      ).expect(200);
 
       const payment = await ctx.prisma.payment.findUnique({
         where: { providerOrderId: data.payment.razorpayOrderId },
       });
       expect(payment?.providerPaymentId).toBe(firstId);
       expect(await lateCaptureAuditCount(payment?.id ?? "")).toBe(1);
+      const flagged = await ctx.prisma.auditLog.findMany({
+        where: { action: "payment.second_capture_flagged", entityId: payment?.id ?? "" },
+      });
+      expect(flagged).toHaveLength(1);
+      expect(flagged[0]?.changes).toMatchObject({ capturedPaymentId: secondId });
+      const order = await ctx.prisma.order.findUnique({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order?.status).toBe("CANCELLED");
     });
 
     it("records a late capture reported through the verify route, and still answers 409", async () => {
@@ -912,7 +961,7 @@ describe("Checkout, payments and fulfilment", () => {
       );
     });
 
-    it("refuses a different correct-amount capture after a mismatch, and changes nothing", async () => {
+    it("flags a different correct-amount capture after a mismatch, and changes nothing else", async () => {
       const data = await placePending(`key-${RUN}-mm-409`, productC);
       const firstId = `pay_mm409a${RUN}`;
       await captureWebhook(`evt_${RUN}_mm409a`, firstId, data.payment.razorpayOrderId, 100).expect(
@@ -925,6 +974,7 @@ describe("Checkout, payments and fulfilment", () => {
         payload: {
           payment: {
             entity: {
+              status: "captured",
               id: `pay_mm409b${RUN}`,
               order_id: data.payment.razorpayOrderId,
               amount: correct,
@@ -942,11 +992,12 @@ describe("Checkout, payments and fulfilment", () => {
           "X-Razorpay-Event-Id": `evt_${RUN}_mm409b`,
         })
         .send(body)
-        .expect(409);
+        .expect(200);
 
       const payment = await paymentByOrder(data.payment.razorpayOrderId);
       expect(payment.providerPaymentId).toBe(firstId);
       expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(1);
+      expect(await auditCount("payment.second_capture_flagged", payment.id)).toBe(1);
     });
 
     it("records a capture in a non-INR currency as a mismatch even when the amount matches", async () => {
@@ -957,6 +1008,7 @@ describe("Checkout, payments and fulfilment", () => {
         payload: {
           payment: {
             entity: {
+              status: "captured",
               id: paymentId,
               order_id: data.payment.razorpayOrderId,
               amount: data.payment.amount,
@@ -993,6 +1045,7 @@ describe("Checkout, payments and fulfilment", () => {
         payload: {
           payment: {
             entity: {
+              status: "captured",
               id: paymentId,
               order_id: data.payment.razorpayOrderId,
               amount: data.payment.amount,
@@ -1039,6 +1092,98 @@ describe("Checkout, payments and fulfilment", () => {
       expect(payment.providerPaymentId).toBe(paymentId);
       expect(payment.status).toBe("CAPTURED");
       expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(1);
+    });
+
+    it("flags a correct-amount second capture on a paid order with 200, and changes no payment, order or refund", async () => {
+      const data = await placePending(`key-${RUN}-p3-a`, productC);
+      const orderId = data.payment.razorpayOrderId;
+      const firstId = `pay_p3a1${RUN}`;
+      const secondId = `pay_p3a2${RUN}`;
+      await captureWebhook(`evt_${RUN}_p3a1`, firstId, orderId, data.payment.amount).expect(200);
+      await captureWebhook(`evt_${RUN}_p3a2`, secondId, orderId, data.payment.amount).expect(200);
+
+      const order = await ctx.prisma.order.findUniqueOrThrow({
+        where: { orderNumber: data.order.orderNumber },
+      });
+      expect(order.status).toBe("PAID");
+      const payment = await paymentByOrder(orderId);
+      expect(payment.providerPaymentId).toBe(firstId);
+      expect(payment.status).toBe("CAPTURED");
+      expect(await ctx.prisma.refund.count({ where: { paymentId: payment.id } })).toBe(0);
+
+      const entry = await ctx.prisma.auditLog.findFirstOrThrow({
+        where: { action: "payment.second_capture_flagged", entityId: payment.id },
+      });
+      expect(entry.changes).toMatchObject({
+        orderNumber: data.order.orderNumber,
+        capturedPaymentId: secondId,
+        recordedPaymentId: firstId,
+        capturedAmountPaise: data.payment.amount,
+        expectedAmountPaise: data.payment.amount,
+        expectedCurrency: "INR",
+      });
+      expect(await auditCount("payment.amount_mismatch", payment.id)).toBe(0);
+    });
+
+    it("writes one flagged entry when a second payment is redelivered or arrives again under a new event id", async () => {
+      const data = await placePending(`key-${RUN}-p3-b`, productC);
+      const orderId = data.payment.razorpayOrderId;
+      const firstId = `pay_p3b1${RUN}`;
+      const secondId = `pay_p3b2${RUN}`;
+      await captureWebhook(`evt_${RUN}_p3b1`, firstId, orderId, data.payment.amount).expect(200);
+      await captureWebhook(`evt_${RUN}_p3b2`, secondId, orderId, data.payment.amount).expect(200);
+      // Same event id again: Razorpay's own redelivery.
+      await captureWebhook(`evt_${RUN}_p3b2`, secondId, orderId, data.payment.amount).expect(200);
+      // A new event id for the same second payment.
+      await captureWebhook(`evt_${RUN}_p3b3`, secondId, orderId, data.payment.amount).expect(200);
+
+      const payment = await paymentByOrder(orderId);
+      expect(payment.providerPaymentId).toBe(firstId);
+      expect(await auditCount("payment.second_capture_flagged", payment.id)).toBe(1);
+    });
+
+    it("writes one flagged entry for concurrent deliveries of a second payment under different event ids", async () => {
+      const data = await placePending(`key-${RUN}-p3-c`, productC);
+      const orderId = data.payment.razorpayOrderId;
+      const firstId = `pay_p3c1${RUN}`;
+      const secondId = `pay_p3c2${RUN}`;
+      await captureWebhook(`evt_${RUN}_p3c1`, firstId, orderId, data.payment.amount).expect(200);
+
+      const results = await Promise.all([
+        captureWebhook(`evt_${RUN}_p3c2`, secondId, orderId, data.payment.amount),
+        captureWebhook(`evt_${RUN}_p3c3`, secondId, orderId, data.payment.amount),
+      ]);
+      // Both are second-payment deliveries, so both are acknowledged once the lock serialises them.
+      for (const result of results) expect(result.status).toBe(200);
+
+      const payment = await paymentByOrder(orderId);
+      expect(payment.providerPaymentId).toBe(firstId);
+      expect(await auditCount("payment.second_capture_flagged", payment.id)).toBe(1);
+    });
+
+    it("keeps the verify route's 409 for a different payment on a paid order, and records nothing", async () => {
+      const data = await placePending(`key-${RUN}-p3-d`, productC);
+      const orderId = data.payment.razorpayOrderId;
+      const firstId = `pay_p3d1${RUN}`;
+      const secondId = `pay_p3d2${RUN}`;
+      await captureWebhook(`evt_${RUN}_p3d1`, firstId, orderId, data.payment.amount).expect(200);
+
+      gateway.capture(orderId, secondId);
+      await ctx.http
+        .post(
+          `${API}/checkout/payments/verify`,
+          {
+            razorpayOrderId: orderId,
+            razorpayPaymentId: secondId,
+            razorpaySignature: sign(KEY_SECRET, `${orderId}|${secondId}`),
+          },
+          customerToken,
+        )
+        .expect(409);
+
+      const payment = await paymentByOrder(orderId);
+      expect(payment.providerPaymentId).toBe(firstId);
+      expect(await auditCount("payment.second_capture_flagged", payment.id)).toBe(0);
     });
   });
 
