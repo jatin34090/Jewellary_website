@@ -7,6 +7,8 @@ import { PRISMA } from "../../prisma/prisma.module";
 import { ShiprocketClient, type ShiprocketOrderPayload } from "./shiprocket.client";
 
 export const MAX_BOOKING_ATTEMPTS = 5;
+/** How long a booking attempt holds the shipment. Longer than any courier call, short enough to recover a crash. */
+const BOOKING_LEASE_MS = 3 * 60 * 1000;
 const SWEEP_BATCH = 20;
 
 interface ShippingAddressSnapshot {
@@ -53,14 +55,33 @@ export class ShipmentsService {
     if (shipment?.awbCode) return;
     if (shipment && shipment.bookingAttempts >= MAX_BOOKING_ATTEMPTS) return;
 
-    shipment ??= await this.prisma.shipment.create({ data: { orderId, provider: "SHIPROCKET" } });
-    shipment = await this.prisma.shipment.update({
-      where: { id: shipment.id },
-      data: { bookingAttempts: { increment: 1 } },
+    // The unique (orderId, provider) index makes creation a single winner. A loser reads the winner's row.
+    shipment ??= await this.prisma.shipment
+      .create({ data: { orderId, provider: "SHIPROCKET" } })
+      .catch(async (error: unknown) => {
+        if (!isUniqueViolation(error)) throw error;
+        return this.prisma.shipment.findFirstOrThrow({
+          where: { orderId, provider: "SHIPROCKET" },
+        });
+      });
+
+    // Claim this attempt with a lease. While an unexpired lease is held, no other caller can claim, so two
+    // callers never both call the courier for one order. A crashed caller's lease expires, and a retry can claim.
+    const leaseUntil = new Date(Date.now() + BOOKING_LEASE_MS);
+    const claimed = await this.prisma.shipment.updateMany({
+      where: {
+        id: shipment.id,
+        awbCode: null,
+        OR: [{ bookingLeaseUntil: null }, { bookingLeaseUntil: { lt: new Date() } }],
+      },
+      data: { bookingAttempts: { increment: 1 }, bookingLeaseUntil: leaseUntil },
     });
+    if (claimed.count === 0) return;
 
     try {
-      let shipmentId = shipment.providerShipmentId;
+      // Re-read after the claim. An earlier attempt may have saved the courier shipment id since we read it.
+      const current = await this.prisma.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
+      let shipmentId = current.providerShipmentId;
       if (!shipmentId) {
         const payload = this.buildPayload(order, config);
         const created = await this.client.createOrder(payload);
@@ -90,6 +111,12 @@ export class ShipmentsService {
       await this.prisma.shipment.update({
         where: { id: shipment.id },
         data: { lastError: message.slice(0, 500) },
+      });
+    } finally {
+      // Release our lease. Matching on its value means an expired lease can never clear a newer one.
+      await this.prisma.shipment.updateMany({
+        where: { id: shipment.id, bookingLeaseUntil: leaseUntil },
+        data: { bookingLeaseUntil: null },
       });
     }
   }
@@ -170,6 +197,11 @@ export class ShipmentsService {
       weight: Math.max(0.01, Number(weightKg.toFixed(3))),
     };
   }
+}
+
+/** True for Prisma's unique-constraint violation (P2002). */
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
 export function trackingUrlFor(awbCode: string): string {

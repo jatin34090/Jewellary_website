@@ -462,6 +462,8 @@ model Shipment {
   status             ShipmentStatus   @default(PENDING)
   // Booking with the courier is retried by the background sweep until it succeeds or the limit is reached.
   bookingAttempts    Int              @default(0)
+  // A booking attempt holds the shipment until this time. Cleared when the attempt ends.
+  bookingLeaseUntil  DateTime?
   lastError          String?          @db.VarChar(500)
   shippedAt          DateTime?
   deliveredAt        DateTime?
@@ -470,6 +472,8 @@ model Shipment {
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
+  // One shipment per order and provider. Concurrent bookings then have a single winner.
+  @@unique([orderId, provider])
   @@index([orderId])
   @@index([status])
 }

@@ -49,14 +49,23 @@ export class OrderExpiryService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return 0;
     this.running = true;
     try {
-      const cancelled = await this.releaseExpiredOrders();
-      await this.shipments.sweep();
+      // Each step has its own failure handling. A failing expiry must not stop courier booking.
+      let cancelled = 0;
+      try {
+        cancelled = await this.releaseExpiredOrders();
+      } catch (error) {
+        this.logger.error(
+          `Order expiry failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      try {
+        await this.shipments.sweep();
+      } catch (error) {
+        this.logger.error(
+          `Shipment sweep failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
       return cancelled;
-    } catch (error) {
-      this.logger.error(
-        `Order sweep failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      return 0;
     } finally {
       this.running = false;
     }
