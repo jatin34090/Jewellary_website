@@ -1,10 +1,10 @@
-﻿{
+{
     "name":  "@jewellery/api",
     "version":  "0.1.0",
     "private":  true,
     "scripts":  {
                     "build":  "tsc -p tsconfig.build.json",
-                    "dev":  "tsc -p tsconfig.build.json \u0026\u0026 concurrently -k -n tsc,api \"tsc -p tsconfig.build.json --watch --preserveWatchOutput\" \"node --watch dist/main.js\"",
+                    "dev":  "tsc -p tsconfig.build.json && concurrently -k -n tsc,api \"tsc -p tsconfig.build.json --watch --preserveWatchOutput\" \"node --watch dist/main.js\"",
                     "start":  "node dist/main.js",
                     "admin:create":  "tsx scripts/create-admin.ts",
                     "test":  "vitest run",
