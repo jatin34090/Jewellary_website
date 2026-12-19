@@ -28,7 +28,7 @@ export function ProductCard({
             alt={image.altText ?? product.name}
             fill
             sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
-            priority={priority}
+            preload={priority}
             className="object-cover transition-transform duration-500 group-hover:scale-105"
           />
         ) : (

@@ -14,7 +14,7 @@ export function Hero({ tagline, banner }: { tagline: string; banner?: Banner | u
             src={banner.mobileImageUrl ?? banner.imageUrl}
             alt={banner.title}
             fill
-            priority
+            preload
             sizes="100vw"
             className="object-cover md:hidden"
           />
@@ -22,7 +22,7 @@ export function Hero({ tagline, banner }: { tagline: string; banner?: Banner | u
             src={banner.imageUrl}
             alt=""
             fill
-            priority
+            preload
             sizes="100vw"
             className="hidden object-cover md:block"
             aria-hidden="true"

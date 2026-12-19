@@ -52,7 +52,7 @@ export function ImageGallery({ images, name }: { images: GalleryImage[]; name: s
           src={current.url}
           alt={current.altText ?? name}
           fill
-          priority
+          preload
           sizes="(min-width: 1024px) 50vw, 100vw"
           className="object-cover transition-transform duration-200 ease-out"
           style={{
