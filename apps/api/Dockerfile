@@ -21,8 +21,11 @@ WORKDIR /repo/packages/database
 CMD ["pnpm", "run", "db:deploy"]
 
 # Production dependencies only.
+# Clear the full install first: pnpm will not replace node_modules non-interactively. Then reinstall
+# production dependencies only. The postinstall step regenerates the Prisma client here.
 FROM build AS prod-deps
-RUN pnpm install --frozen-lockfile --prod --filter @jewellery/api...
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules \
+ && CI=true pnpm install --frozen-lockfile --prod --filter @jewellery/api...
 
 # Runtime: built output and production dependencies, run as the unprivileged node user.
 FROM base AS runtime

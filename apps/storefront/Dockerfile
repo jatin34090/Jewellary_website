@@ -17,8 +17,10 @@ COPY . .
 RUN pnpm install --frozen-lockfile --filter @jewellery/storefront...
 RUN pnpm --filter @jewellery/storefront run build
 
+# Clear the full install first: pnpm will not replace node_modules non-interactively.
 FROM build AS prod-deps
-RUN pnpm install --frozen-lockfile --prod --filter @jewellery/storefront...
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules \
+ && CI=true pnpm install --frozen-lockfile --prod --filter @jewellery/storefront...
 
 FROM base AS runtime
 ENV NODE_ENV=production \
