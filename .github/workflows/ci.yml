@@ -39,14 +39,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Build first: lint and typecheck import @jewellery/database through its built dist/ output.
+      - name: Build
+        run: pnpm build
+
       - name: Check formatting, lint and types
         run: |
           pnpm format:check
           pnpm lint
           pnpm typecheck
-
-      - name: Build
-        run: pnpm build
 
       - name: Start the isolated test Redis
         # The test suites accept only 127.0.0.1:6381 (with a password) and the closed port 6382.
