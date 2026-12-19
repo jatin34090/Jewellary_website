@@ -14,7 +14,8 @@ import {
   type StorePublicSettings,
 } from "@/lib/store/queries";
 
-export const revalidate = 60;
+// API-dependent: render per request so a deploy never bakes an empty catalogue into the static HTML.
+export const dynamic = "force-dynamic";
 
 const WHY_VRINOOR = [
   { title: "Elegant designs", text: "Pieces made to be worn every day and remembered for years." },

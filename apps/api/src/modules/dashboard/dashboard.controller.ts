@@ -7,6 +7,7 @@ import { CATALOGUE_ROLES } from "../../common/auth/roles.constants";
 import { moneyString } from "../../common/money";
 import { PRISMA } from "../../prisma/prisma.module";
 import { presentOrder } from "../orders/order.presenter";
+import { MAX_BOOKING_ATTEMPTS } from "../shipping/shipments.service";
 
 const REVENUE_STATUSES = ["PAID", "PROCESSING", "SHIPPED", "DELIVERED"] as const;
 
@@ -15,6 +16,12 @@ export interface DashboardView {
   last30Days: { orders: number; revenue: string };
   pendingPayments: number;
   lowStock: { productId: string; name: string; sku: string; sellable: number; threshold: number }[];
+  /** Paid orders whose courier booking has used every retry. These need a manual booking. */
+  shipmentsNeedingAttention: {
+    orderNumber: string;
+    bookingAttempts: number;
+    lastError: string | null;
+  }[];
   recentOrders: ReturnType<typeof presentOrder>[];
 }
 
@@ -36,7 +43,7 @@ export class DashboardController {
       paidAt: { gte: since },
     };
 
-    const [statusGroups, orderCount, revenue, pendingPayments, lowStock, recent] =
+    const [statusGroups, orderCount, revenue, pendingPayments, lowStock, recent, exhausted] =
       await Promise.all([
         this.prisma.product.groupBy({
           by: ["status"],
@@ -64,6 +71,20 @@ export class DashboardController {
           take: 5,
           include: { items: true, shipments: true },
         }),
+        this.prisma.shipment.findMany({
+          where: {
+            awbCode: null,
+            bookingAttempts: { gte: MAX_BOOKING_ATTEMPTS },
+            order: { status: "PAID" },
+          },
+          orderBy: { updatedAt: "desc" },
+          take: 10,
+          select: {
+            bookingAttempts: true,
+            lastError: true,
+            order: { select: { orderNumber: true } },
+          },
+        }),
       ]);
 
     return {
@@ -74,6 +95,11 @@ export class DashboardController {
       },
       pendingPayments,
       lowStock,
+      shipmentsNeedingAttention: exhausted.map((shipment) => ({
+        orderNumber: shipment.order.orderNumber,
+        bookingAttempts: shipment.bookingAttempts,
+        lastError: shipment.lastError,
+      })),
       recentOrders: recent.map(presentOrder),
     };
   }

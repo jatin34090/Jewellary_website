@@ -12,7 +12,8 @@ import {
   type ProductQuery,
 } from "@/lib/catalogue/queries";
 
-export const revalidate = 60;
+// API-dependent: render per request so a deploy never bakes an empty catalogue into the static HTML.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Shop",

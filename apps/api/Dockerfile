@@ -6,7 +6,7 @@ FROM node:22-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
     CI=true
-RUN corepack enable
+RUN npm install -g pnpm@10.33.4
 WORKDIR /repo
 
 # Full install and build. Dev dependencies are needed to build and to run Prisma migrations.

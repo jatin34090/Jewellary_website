@@ -6,6 +6,10 @@ import { getStoreSettings, themeStyle } from "@/lib/store/queries";
 
 import "./globals.css";
 
+// The root layout reads store settings from the API on every route. Render per request so no deploy
+// ships a static page built while the API was unreachable. Optimise caching after launch.
+export const dynamic = "force-dynamic";
+
 /** Brand name, tagline and favicon come from the admin store settings. */
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getStoreSettings();

@@ -11,7 +11,8 @@ import { SITE } from "@/lib/config/site";
 import { getProductDetail } from "@/lib/catalogue/queries";
 import { formatPrice } from "@/lib/money";
 
-export const revalidate = 60;
+// API-dependent: render per request so a deploy never bakes an empty catalogue into the static HTML.
+export const dynamic = "force-dynamic";
 
 type Params = Promise<{ slug: string }>;
 

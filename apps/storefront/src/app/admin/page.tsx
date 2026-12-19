@@ -15,6 +15,11 @@ interface Dashboard {
   last30Days: { orders: number; revenue: string };
   pendingPayments: number;
   lowStock: { productId: string; name: string; sku: string; sellable: number; threshold: number }[];
+  shipmentsNeedingAttention: {
+    orderNumber: string;
+    bookingAttempts: number;
+    lastError: string | null;
+  }[];
   recentOrders: AdminOrder[];
 }
 
@@ -61,6 +66,32 @@ export default function AdminDashboardPage() {
           note="Held for a short time"
         />
       </div>
+
+      {data.shipmentsNeedingAttention.length > 0 && (
+        <section className="rounded-md border border-line bg-white p-6">
+          <h2 className="font-serif text-xl text-brown">Shipments needing attention</h2>
+          <p className="mt-1 text-xs text-muted">
+            These paid orders could not be booked with the courier after every retry. Book them
+            manually from the order page.
+          </p>
+          <ul className="mt-4 divide-y divide-line text-sm">
+            {data.shipmentsNeedingAttention.map((item) => (
+              <li key={item.orderNumber} className="grid gap-1 py-3">
+                <Link
+                  href={`/admin/orders/${item.orderNumber}`}
+                  className="text-brown hover:text-gold-deep"
+                >
+                  {item.orderNumber}
+                </Link>
+                <p className="text-xs text-muted">
+                  {item.bookingAttempts} attempts
+                  {item.lastError ? ` · ${item.lastError}` : ""}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-md border border-line bg-white p-6">
