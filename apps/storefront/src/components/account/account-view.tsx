@@ -8,6 +8,7 @@ import { signOut } from "@/lib/session/session";
 import { Button } from "@/components/ui/form";
 import { AddressBook } from "./address-book";
 import { OrderList } from "./order-list";
+import { VerificationPrompts } from "./verification-prompts";
 
 export function AccountView() {
   const router = useRouter();
@@ -35,7 +36,11 @@ export function AccountView() {
             {user.firstName}
             {user.lastName ? ` ${user.lastName}` : ""}
           </h2>
-          <p className="mt-1 text-sm text-muted">{user.email}</p>
+          <p className="mt-1 text-sm text-muted">
+            {user.phone ?? ""}
+            {user.phone && user.email ? " · " : ""}
+            {user.email ?? ""}
+          </p>
           {user.phone ? <p className="text-sm text-muted">{user.phone}</p> : null}
         </div>
         <Button
@@ -50,6 +55,7 @@ export function AccountView() {
         </Button>
       </section>
 
+      <VerificationPrompts user={user} />
       <OrderList />
       <AddressBook />
     </div>

@@ -16,6 +16,7 @@ import {
   type RefundPaymentInput,
 } from "../src/modules/payments/razorpay.client";
 import { PaymentsService } from "../src/modules/payments/payments.service";
+import { uniquePhone } from "./support/phone";
 
 // Unique per run. Every record and account this suite creates carries it, so cleanup removes only those.
 const RUN = randomUUID().slice(0, 8);
@@ -366,6 +367,53 @@ describe("Refunds API", () => {
       expect(payment.providerPaymentId).toBe(`pay_late_${RUN}_late`);
     });
 
+    it("puts the stock back when a paid, unshipped order is refunded in full", async () => {
+      const sku = `REF-${RUN}-STOCK`;
+      const created = await ctx.http
+        .post(
+          `${API}/admin/products`,
+          {
+            sku,
+            name: "Refund Restock Ring",
+            slug: sku.toLowerCase(),
+            description: "Refund restock test product",
+            price: "500.00",
+            status: "ACTIVE",
+            initialStock: 5,
+          },
+          adminToken,
+        )
+        .expect(201);
+      const productId = (created.body as ApiBody<{ id: string }>).data.id;
+      const variant = await ctx.prisma.productVariant.findFirstOrThrow({ where: { productId } });
+      const number = await paidOrder("restock");
+      const order = await ctx.prisma.order.findUniqueOrThrow({ where: { orderNumber: number } });
+      await ctx.prisma.orderItem.create({
+        data: {
+          orderId: order.id,
+          productId,
+          variantId: variant.id,
+          sku,
+          name: "Refund Restock Ring",
+          unitPrice: "500.00",
+          quantity: 2,
+          lineTotal: "1000.00",
+        },
+      });
+      // Two units sold: five were in stock, three are left on the shelf.
+      await ctx.prisma.inventory.update({
+        where: { variantId: variant.id },
+        data: { quantityOnHand: 3 },
+      });
+
+      await issue(number, { reason: "Order not shipped" }).expect(201);
+
+      const inventory = await ctx.prisma.inventory.findUniqueOrThrow({
+        where: { variantId: variant.id },
+      });
+      expect(inventory.quantityOnHand).toBe(5);
+    });
+
     it("refunds a cancelled order that was paid", async () => {
       const number = await paidOrder("cancel", "CANCELLED");
       await issue(number, { reason: "Cancelled after payment" }).expect(201);
@@ -618,6 +666,7 @@ async function signIn(
   const register = await ctx.http.post(`${API}/auth/register`, {
     email,
     password: PASSWORD,
+    phone: uniquePhone(),
     firstName: "Test",
   });
   if (register.status !== 201) {

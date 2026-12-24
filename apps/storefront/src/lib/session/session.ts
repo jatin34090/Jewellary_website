@@ -10,10 +10,12 @@ export type UserRole = "CUSTOMER" | "STAFF" | "ADMIN";
 
 export interface SessionUser {
   id: string;
-  email: string;
+  email: string | null;
   firstName: string;
   lastName: string | null;
   phone: string | null;
+  phoneVerified: boolean;
+  emailVerified: boolean;
   role: UserRole;
   createdAt?: string;
 }
@@ -115,12 +117,13 @@ export async function restoreSession(): Promise<void> {
   await refresh();
 }
 
-export async function signIn(email: string, password: string): Promise<SessionUser> {
+/** Signs in with a mobile number or an email address. */
+export async function signIn(identifier: string, password: string): Promise<SessionUser> {
   const response = await fetch(`${API_BASE_URL}/auth/login`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ identifier, password }),
   });
   const payload = await parse<AuthPayload>(response);
   acceptSession(payload);
@@ -128,11 +131,13 @@ export async function signIn(email: string, password: string): Promise<SessionUs
 }
 
 export async function signUp(input: {
-  email: string;
+  /** Required. The one-time code is sent here. */
+  phone: string;
+  /** Optional. A verification link is sent when given. */
+  email?: string | undefined;
   password: string;
   firstName: string;
   lastName?: string | undefined;
-  phone?: string | undefined;
 }): Promise<SessionUser> {
   const response = await fetch(`${API_BASE_URL}/auth/register`, {
     method: "POST",
@@ -143,6 +148,22 @@ export async function signUp(input: {
   const payload = await parse<AuthPayload>(response);
   acceptSession(payload);
   return payload.user;
+}
+
+/** Calls a public endpoint that may answer 204 with no body. */
+export async function publicPost<T = void>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+  });
+  return parse<T>(response);
+}
+
+/** Replaces the signed-in user after something on the account changed, such as a verification. */
+export function updateSessionUser(user: SessionUser): void {
+  publish({ status: "authenticated", user });
 }
 
 export async function signOut(): Promise<void> {

@@ -13,6 +13,7 @@ import { useSession } from "@/lib/session/use-session";
 const NAV: { href: string; label: string; roles: UserRole[] }[] = [
   { href: "/admin", label: "Dashboard", roles: ["ADMIN", "STAFF"] },
   { href: "/admin/products", label: "Products", roles: ["ADMIN", "STAFF"] },
+  { href: "/admin/reviews", label: "Reviews", roles: ["ADMIN", "STAFF"] },
   { href: "/admin/categories", label: "Categories", roles: ["ADMIN", "STAFF"] },
   { href: "/admin/inventory", label: "Inventory", roles: ["ADMIN", "STAFF"] },
   { href: "/admin/orders", label: "Orders", roles: ["ADMIN", "STAFF"] },
@@ -80,7 +81,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </div>
         <nav
           aria-label="Admin"
-          className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:space-y-1 md:px-3 md:pb-0"
+          className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex md:flex-col md:gap-1 md:overflow-visible md:px-3 md:pb-6"
         >
           {links.map((item) => {
             const active =

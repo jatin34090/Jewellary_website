@@ -1,10 +1,12 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
   IsInt,
+  IsOptional,
   IsString,
+  IsUUID,
   Matches,
   Max,
   Min,
@@ -22,6 +24,14 @@ export class SavedBagLineDto {
   @IsString()
   @Matches(SLUG_PATTERN)
   slug!: string;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "The colour in the bag. Omit it for the product's default colour.",
+  })
+  @IsOptional()
+  @IsUUID()
+  variantId?: string;
 
   @ApiProperty({ minimum: 1, maximum: MAX_LINE_QUANTITY })
   @Type(() => Number)

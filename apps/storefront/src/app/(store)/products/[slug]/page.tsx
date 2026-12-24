@@ -1,15 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { productTags, TAG_CLASS } from "@/lib/product/tags";
 
-import { AddToBagButton } from "@/components/product/add-to-bag-button";
-import { AvailabilityBadge } from "@/components/product/availability-badge";
-import { ImageGallery } from "@/components/product/image-gallery";
+import { ProductDetailView } from "@/components/product/product-detail-view";
 import { ProductGrid } from "@/components/product/product-grid";
-import { WishlistToggle } from "@/components/product/wishlist-toggle";
 import { SITE } from "@/lib/config/site";
-import { getProductDetail } from "@/lib/catalogue/queries";
-import { formatPrice } from "@/lib/money";
+import { getProductDetail, getProductReviews } from "@/lib/catalogue/queries";
+import { ProductReviewsSection } from "@/components/reviews/product-reviews";
 
 // API-dependent: render per request so a deploy never bakes an empty catalogue into the static HTML.
 export const dynamic = "force-dynamic";
@@ -36,6 +34,7 @@ export default async function ProductPage({ params }: { params: Params }) {
   const { slug } = await params;
   const product = await getProductDetail(slug);
   if (!product) notFound();
+  const reviews = await getProductReviews(product.slug);
 
   const primaryCategory = product.categories[0];
   const structuredData = {
@@ -58,7 +57,7 @@ export default async function ProductPage({ params }: { params: Params }) {
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14">
+    <div className="mx-auto max-w-7xl px-4 pt-10 pb-28 sm:px-6 sm:pt-14 lg:pb-14">
       <script
         type="application/ld+json"
         // JSON-LD must be inlined as text. Only our own catalogue data is serialised here.
@@ -97,90 +96,64 @@ export default async function ProductPage({ params }: { params: Params }) {
         </ol>
       </nav>
 
-      <div className="grid gap-10 lg:grid-cols-2 lg:gap-16">
-        <div className="grid gap-6">
-          <ImageGallery images={product.images} name={product.name} />
-          {product.video ? (
-            <video
-              controls
-              preload="metadata"
-              poster={product.video.posterUrl ?? undefined}
-              src={product.video.url}
-              aria-label={"Video of "}
-              className="aspect-video w-full rounded-md bg-sand"
-            />
-          ) : null}
-        </div>
-
-        <div className="flex flex-col">
-          {product.categories.length > 0 ? (
-            <p className="text-xs tracking-[0.2em] text-gold-deep uppercase">
-              {product.categories.map((category) => category.name).join(" · ")}
-            </p>
-          ) : null}
-
-          <h1 className="mt-3 font-serif text-3xl leading-tight text-brown sm:text-4xl">
-            {product.name}
-          </h1>
-          {product.material ? <p className="mt-2 text-sm text-muted">{product.material}</p> : null}
-
-          <div className="mt-6 flex flex-wrap items-baseline gap-3">
-            <span className="font-serif text-2xl text-brown sm:text-3xl">
-              {formatPrice(product.price)}
-            </span>
-            {product.compareAtPrice ? (
-              <span className="text-base text-muted line-through">
-                {formatPrice(product.compareAtPrice)}
-              </span>
+      <ProductDetailView
+        product={product}
+        header={
+          <>
+            {productTags(product, 4).length > 0 ? (
+              <div className="mb-3 flex flex-wrap gap-2">
+                {productTags(product, 4).map((tag) => (
+                  <span
+                    key={tag.label}
+                    className={`px-3 py-1.5 text-[11px] tracking-[0.15em] uppercase ${TAG_CLASS[tag.tone]}`}
+                  >
+                    {tag.label}
+                  </span>
+                ))}
+              </div>
             ) : null}
-            {product.discountPercent ? (
-              <span className="rounded bg-brown px-2 py-1 text-xs tracking-wide text-cream">
-                {product.discountPercent}% off
-              </span>
+            {product.categories.length > 0 ? (
+              <p className="text-xs tracking-[0.2em] text-gold-deep uppercase">
+                {product.categories.map((category) => category.name).join(" · ")}
+              </p>
             ) : null}
-          </div>
 
-          <div className="mt-4">
-            <AvailabilityBadge availability={product.availability} />
-          </div>
-
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <AddToBagButton
-              product={{
-                id: product.id,
-                slug: product.slug,
-                name: product.name,
-                image: product.images[0]?.url ?? null,
-              }}
-              availability={product.availability}
-              className="flex-1"
-            />
-            <WishlistToggle slug={product.slug} name={product.name} className="sm:flex-1" />
-          </div>
-
-          <p className="mt-4 text-xs text-muted">
-            Final price, delivery and payment are confirmed at checkout.
-          </p>
-
-          <dl className="mt-8 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-line pt-6 text-sm">
-            <dt className="text-muted">SKU</dt>
-            <dd className="text-brown">{product.sku}</dd>
-            {product.weightGrams ? (
-              <>
-                <dt className="text-muted">Approx. weight</dt>
-                <dd className="text-brown">{product.weightGrams} g</dd>
-              </>
+            <h1 className="mt-3 font-serif text-3xl leading-tight text-brown sm:text-4xl">
+              {product.name}
+            </h1>
+            {product.material ? (
+              <p className="mt-2 text-sm text-muted">{product.material}</p>
             ) : null}
-          </dl>
+          </>
+        }
+        footer={
+          <>
+            <dl className="mt-8 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-line pt-6 text-sm">
+              <dt className="text-muted">SKU</dt>
+              <dd className="text-brown">{product.sku}</dd>
+              {product.weightGrams ? (
+                <>
+                  <dt className="text-muted">Approx. weight</dt>
+                  <dd className="text-brown">{product.weightGrams} g</dd>
+                </>
+              ) : null}
+            </dl>
 
-          <div className="mt-8 border-t border-line pt-6">
-            <h2 className="font-serif text-xl text-brown">About this piece</h2>
-            <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-brown-soft">
-              {product.description}
-            </p>
-          </div>
-        </div>
-      </div>
+            <div className="mt-8 border-t border-line pt-6">
+              <h2 className="font-serif text-xl text-brown">About this piece</h2>
+              <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-brown-soft">
+                {product.description}
+              </p>
+            </div>
+          </>
+        }
+      />
+
+      <ProductReviewsSection
+        reviews={reviews}
+        productSlug={product.slug}
+        productName={product.name}
+      />
 
       {product.related.length > 0 ? (
         <section aria-labelledby="related-heading" className="mt-24">

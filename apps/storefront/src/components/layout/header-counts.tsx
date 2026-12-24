@@ -5,26 +5,42 @@ import Link from "next/link";
 import { bagStore, countItems } from "@/lib/bag/bag";
 import { useLocalStore } from "@/lib/storage/use-local-store";
 import { wishlistStore } from "@/lib/wishlist/wishlist";
+import { BagIcon, HeartIcon, UserIcon } from "./header-icons";
 
-/** Live counts for the bag and wishlist. Starts at zero on the server and fills in after hydration. */
-export function HeaderCounts() {
+const ICON_LINK =
+  "relative flex h-11 w-11 items-center justify-center rounded-full text-brown transition-colors hover:text-gold-deep";
+
+function Badge({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <span className="absolute top-1 right-0.5 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-gold-deep px-1 text-[10px] leading-none font-medium text-cream tabular-nums">
+      {count}
+    </span>
+  );
+}
+
+/** Wishlist, account and bag icons. Counts start at zero on the server and fill in after hydration. */
+export function HeaderActions() {
   const bag = useLocalStore(bagStore);
   const wishlist = useLocalStore(wishlistStore);
 
   return (
-    <>
+    <div className="flex items-center">
       <Link
         href="/wishlist"
-        className="rounded px-3 py-2 text-sm text-brown transition-colors hover:bg-cream-deep"
+        aria-label={`Wishlist, ${wishlist.length} items`}
+        className={ICON_LINK}
       >
-        Wishlist <span className="tabular-nums text-gold-deep">({wishlist.length})</span>
+        <HeartIcon />
+        <Badge count={wishlist.length} />
       </Link>
-      <Link
-        href="/bag"
-        className="rounded bg-brown px-4 py-2 text-sm text-cream transition-colors hover:bg-brown-soft"
-      >
-        Bag <span className="tabular-nums">({countItems(bag)})</span>
+      <Link href="/account" aria-label="My account" className={`${ICON_LINK} hidden sm:flex`}>
+        <UserIcon />
       </Link>
-    </>
+      <Link href="/bag" aria-label={`Bag, ${countItems(bag)} items`} className={ICON_LINK}>
+        <BagIcon />
+        <Badge count={countItems(bag)} />
+      </Link>
+    </div>
   );
 }

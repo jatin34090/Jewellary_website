@@ -48,6 +48,11 @@ interface IdRow {
   sort_value: string;
 }
 
+/** A catalogue page. `total` is the number of matching products, sent on the first page only (null after). */
+export interface CatalogueListPage extends CursorPage<PublicProductSummary> {
+  total: number | null;
+}
+
 @Injectable()
 export class CatalogueService {
   constructor(@Inject(PRISMA) private readonly prisma: AppPrismaClient) {}
@@ -57,7 +62,7 @@ export class CatalogueService {
    * Step 1 finds the page of IDs in one SQL statement. Step 2 loads those products with
    * their images and stock in one batch, so nothing is fetched per row.
    */
-  async list(query: ListProductsQueryDto): Promise<CursorPage<PublicProductSummary>> {
+  async list(query: ListProductsQueryDto): Promise<CatalogueListPage> {
     const sort: CatalogueSort = query.sort ?? "newest";
     const spec = SORTS[sort];
     const limit = query.limit ?? DEFAULT_PAGE_SIZE;
@@ -104,6 +109,9 @@ export class CatalogueService {
     if (query.featured !== undefined) {
       conditions.push(Prisma.sql`p."isFeatured" = ${query.featured}`);
     }
+    // The total for the filters, counted on the first page only. Later pages reuse the number the client already has.
+    const total = query.cursor ? null : await this.countMatching(conditions);
+
     if (query.cursor) {
       const cursor = decodeCursor(query.cursor);
       if (!CURSOR_VALUE_PATTERNS[spec.cast].test(cursor.v) || !UUID_PATTERN.test(cursor.id)) {
@@ -126,7 +134,7 @@ export class CatalogueService {
 
     const page = buildCursorPage(rows, limit, (row) => row.sort_value);
     if (page.items.length === 0) {
-      return { items: [], nextCursor: null };
+      return { items: [], nextCursor: null, total };
     }
 
     const products = await this.prisma.product.findMany({
@@ -141,7 +149,17 @@ export class CatalogueService {
       if (product) items.push(toPublicSummary(product));
     }
 
-    return { items, nextCursor: page.nextCursor };
+    return { items, nextCursor: page.nextCursor, total };
+  }
+
+  /** Number of active products matching these filters (the cursor is not part of them). */
+  private async countMatching(conditions: Prisma.Sql[]): Promise<number> {
+    const [row] = await this.prisma.$queryRaw<{ n: number }[]>(Prisma.sql`
+      SELECT COUNT(*)::int AS n
+      FROM "Product" p
+      WHERE ${Prisma.join(conditions, " AND ")}
+    `);
+    return row?.n ?? 0;
   }
 
   /** Product detail with related items. Only ACTIVE products are visible; everything else is a 404. */

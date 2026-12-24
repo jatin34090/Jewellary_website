@@ -20,6 +20,8 @@ export interface Env {
   internalServiceKey: string | null;
   /** Ceiling for all requests from the storefront service identity, counted across every route. */
   serviceRateLimitPerMinute: number;
+  /** Development only: multiplies every rate limit. Always 1 in production. */
+  devRateLimitMultiplier: number;
 }
 
 const NODE_ENVS = ["development", "test", "production"] as const;
@@ -78,6 +80,10 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     problems.push(`NODE_ENV must be one of: ${NODE_ENVS.join(", ")}`);
   }
   const nodeEnv = nodeEnvRaw as Env["nodeEnv"];
+  const devRateLimitMultiplier = readInt("DEV_RATE_LIMIT_MULTIPLIER", 1, 1, 1000);
+  if (nodeEnv === "production" && devRateLimitMultiplier !== 1) {
+    throw new Error("DEV_RATE_LIMIT_MULTIPLIER must be 1 in production");
+  }
 
   const jwtAccessSecret = requireValue("JWT_ACCESS_SECRET");
   if (jwtAccessSecret && jwtAccessSecret.length < 32) {
@@ -143,6 +149,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     redisUrl,
     internalServiceKey,
     serviceRateLimitPerMinute: readInt("SERVICE_RATE_LIMIT_PER_MINUTE", 600, 1, 100_000),
+    devRateLimitMultiplier,
   };
 
   if (problems.length > 0) {

@@ -7,6 +7,9 @@ import type { ReplaceSavedBagDto, ReplaceWishlistDto } from "./dto/saved-items.d
 export interface SavedBagLine {
   slug: string;
   productId: string;
+  variantId: string;
+  /** The colour name, e.g. "Gold". Null for single-variant products. */
+  variantName: string | null;
   name: string;
   image: string | null;
   quantity: number;
@@ -34,6 +37,10 @@ const PRODUCT_SUMMARY = {
   },
 };
 
+const VARIANT_SUMMARY = {
+  select: { id: true, name: true, isDefault: true, isActive: true, deletedAt: true },
+};
+
 /**
  * Server copy of a signed-in customer's bag and wishlist. The browser keeps its own copy for
  * guests and merges into this one at sign-in. Prices are never stored here; checkout reads them fresh.
@@ -48,33 +55,52 @@ export class SavedItemsService {
       select: {
         items: {
           orderBy: { createdAt: "asc" },
-          select: { quantity: true, product: PRODUCT_SUMMARY },
+          select: { quantity: true, product: PRODUCT_SUMMARY, variant: VARIANT_SUMMARY },
         },
       },
     });
-    return (cart?.items ?? []).flatMap((item) =>
-      isLive(item.product)
-        ? [
-            {
-              slug: item.product.slug,
-              productId: item.product.id,
-              name: item.product.name,
-              image: item.product.images[0]?.url ?? null,
-              quantity: item.quantity,
-            },
-          ]
-        : [],
-    );
+    return (cart?.items ?? []).flatMap((item) => {
+      const live = isLive(item.product) && item.variant.deletedAt === null && item.variant.isActive;
+      if (!live) return [];
+      return [
+        {
+          slug: item.product.slug,
+          productId: item.product.id,
+          variantId: item.variant.id,
+          variantName: item.variant.isDefault ? null : item.variant.name,
+          name: item.product.name,
+          image: item.product.images[0]?.url ?? null,
+          quantity: item.quantity,
+        },
+      ];
+    });
   }
 
   async replaceBag(userId: string, dto: ReplaceSavedBagDto): Promise<SavedBagLine[]> {
     const products = await this.liveProductsBySlug(dto.lines.map((line) => line.slug));
+    const variants = await this.prisma.productVariant.findMany({
+      where: {
+        productId: { in: [...products.values()].map((product) => product.id) },
+        deletedAt: null,
+        isActive: true,
+      },
+      select: { id: true, productId: true, isDefault: true, sortOrder: true, createdAt: true },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    });
+
     const seen = new Set<string>();
     const rows = dto.lines.flatMap((line) => {
       const product = products.get(line.slug);
-      if (!product || seen.has(line.slug)) return [];
-      seen.add(line.slug);
-      return [{ productId: product.id, quantity: line.quantity }];
+      if (!product) return [];
+      const own = variants.filter((variant) => variant.productId === product.id);
+      // A named colour must belong to this product and be live. Otherwise the default colour is used.
+      const variant = line.variantId
+        ? own.find((candidate) => candidate.id === line.variantId)
+        : (own.find((candidate) => candidate.isDefault) ?? own[0]);
+      if (!variant) return [];
+      if (seen.has(variant.id)) return [];
+      seen.add(variant.id);
+      return [{ productId: product.id, variantId: variant.id, quantity: line.quantity }];
     });
 
     await this.prisma.$transaction(async (tx) => {

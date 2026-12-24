@@ -14,6 +14,7 @@ import { API_PREFIX, configureApp } from "../src/app.setup";
 import { AppModule } from "../src/app.module";
 import { loadEnv } from "../src/config/env";
 import { applyTestEnv } from "./support/test-env";
+import { uniquePhone } from "./support/phone";
 
 const TEST_EMAIL_DOMAIN = "@example.com";
 // Unique per run: every account this suite creates carries it, so cleanup removes only those.
@@ -100,7 +101,12 @@ describe("Auth API", () => {
     const email = uniqueEmail();
     const res = await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email: `  ${email.toUpperCase()}  `, password: PASSWORD, firstName: "Asha" })
+      .send({
+        email: `  ${email.toUpperCase()}  `,
+        password: PASSWORD,
+        phone: uniquePhone(),
+        firstName: "Asha",
+      })
       .expect(201);
 
     const body = res.body as ApiBody<AuthData>;
@@ -122,12 +128,17 @@ describe("Auth API", () => {
     const email = uniqueEmail();
     await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email, password: PASSWORD, firstName: "First" })
+      .send({ email, password: PASSWORD, phone: uniquePhone(), firstName: "First" })
       .expect(201);
 
     const res = await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email: email.toUpperCase(), password: PASSWORD, firstName: "Second" })
+      .send({
+        email: email.toUpperCase(),
+        password: PASSWORD,
+        phone: uniquePhone(),
+        firstName: "Second",
+      })
       .expect(409);
     expect((res.body as ApiBody<never>).error?.code).toBe("CONFLICT");
   });
@@ -135,7 +146,13 @@ describe("Auth API", () => {
   it("rejects weak passwords with field-level details", async () => {
     const res = await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email: uniqueEmail(), password: "short", firstName: "Asha", role: "ADMIN" })
+      .send({
+        email: uniqueEmail(),
+        password: "short",
+        phone: uniquePhone(),
+        firstName: "Asha",
+        role: "ADMIN",
+      })
       .expect(400);
 
     const error = (res.body as ApiBody<never>).error;
@@ -146,7 +163,13 @@ describe("Auth API", () => {
   it("ignores client-supplied role fields (mass assignment is blocked)", async () => {
     const res = await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email: uniqueEmail(), password: PASSWORD, firstName: "Asha", role: "ADMIN" })
+      .send({
+        email: uniqueEmail(),
+        password: PASSWORD,
+        phone: uniquePhone(),
+        firstName: "Asha",
+        role: "ADMIN",
+      })
       .expect(400);
     expect((res.body as ApiBody<never>).error?.details?.join(" ")).toContain("role");
   });
@@ -155,7 +178,7 @@ describe("Auth API", () => {
     const email = uniqueEmail();
     await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email, password: PASSWORD, firstName: "Asha" })
+      .send({ email, password: PASSWORD, phone: uniquePhone(), firstName: "Asha" })
       .expect(201);
 
     const wrongPassword = await api()
@@ -176,7 +199,7 @@ describe("Auth API", () => {
     const email = uniqueEmail();
     await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email, password: PASSWORD, firstName: "Asha" })
+      .send({ email, password: PASSWORD, phone: uniquePhone(), firstName: "Asha" })
       .expect(201);
 
     const login = await api()
@@ -204,7 +227,7 @@ describe("Auth API", () => {
     const email = uniqueEmail();
     const register = await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email, password: PASSWORD, firstName: "Asha" })
+      .send({ email, password: PASSWORD, phone: uniquePhone(), firstName: "Asha" })
       .expect(201);
     const firstCookie = refreshCookie(register.headers["set-cookie"]) ?? "";
 
@@ -224,7 +247,7 @@ describe("Auth API", () => {
     const email = uniqueEmail();
     const register = await api()
       .post(`/${API_PREFIX}/auth/register`)
-      .send({ email, password: PASSWORD, firstName: "Asha" })
+      .send({ email, password: PASSWORD, phone: uniquePhone(), firstName: "Asha" })
       .expect(201);
     const cookie = refreshCookie(register.headers["set-cookie"]) ?? "";
 

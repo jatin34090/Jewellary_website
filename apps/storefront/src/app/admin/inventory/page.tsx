@@ -24,11 +24,14 @@ export default function InventoryPage() {
       });
   }, []);
 
-  const rows = (products ?? []).filter((product) => {
-    if (filter === "low") return product.inventory?.availability === "LOW_STOCK";
-    if (filter === "out") return product.inventory?.availability === "OUT_OF_STOCK";
-    return true;
-  });
+  // One row per colour: each colour is stocked separately.
+  const rows = (products ?? [])
+    .flatMap((product) => product.variants.map((variant) => ({ product, variant })))
+    .filter(({ variant }) => {
+      if (filter === "low") return variant.inventory?.availability === "LOW_STOCK";
+      if (filter === "out") return variant.inventory?.availability === "OUT_OF_STOCK";
+      return true;
+    });
 
   return (
     <div className="grid gap-6">
@@ -77,18 +80,19 @@ export default function InventoryPage() {
                   </td>
                 </tr>
               ) : (
-                rows.map((product) => {
-                  const inv = product.inventory;
+                rows.map(({ product, variant }) => {
+                  const inv = variant.inventory;
                   return (
-                    <tr key={product.id}>
+                    <tr key={variant.id}>
                       <td className="px-4 py-3">
                         <Link
                           href={`/admin/products/${product.id}`}
                           className="font-medium text-brown hover:text-gold-deep"
                         >
                           {product.name}
+                          {product.variants.length > 1 ? ` · ${variant.name}` : ""}
                         </Link>
-                        <p className="text-xs text-muted">{product.sku}</p>
+                        <p className="text-xs text-muted">{variant.sku}</p>
                       </td>
                       <td className="px-4 py-3 text-brown">{inv?.quantityOnHand ?? "—"}</td>
                       <td className="px-4 py-3 text-brown-soft">{inv?.quantityReserved ?? "—"}</td>

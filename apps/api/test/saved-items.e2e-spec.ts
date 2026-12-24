@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { API, createTestContext, type ApiBody, type TestContext } from "./support/app";
+import { uniquePhone } from "./support/phone";
 
 const RUN = randomUUID().slice(0, 8);
 const PASSWORD = "Correct-horse-1";
@@ -45,6 +46,10 @@ describe("Saved bag and wishlist API", () => {
           price: "100.00",
           status,
           deletedAt,
+          // Every product has a default variant. Saved bag lines refer to one.
+          variants: {
+            create: { sku: `SAVED-${slug}`.toUpperCase(), name: "Default", isDefault: true },
+          },
         },
       });
       productIds.push(product.id);
@@ -144,7 +149,12 @@ describe("Saved bag and wishlist API", () => {
 async function register(ctx: TestContext, label: string): Promise<string> {
   const email = `e2e-saved-${label}-${RUN}-${randomUUID()}@example.com`;
   const res = await ctx.http
-    .post(`${API}/auth/register`, { email, password: PASSWORD, firstName: "Test" })
+    .post(`${API}/auth/register`, {
+      email,
+      password: PASSWORD,
+      phone: uniquePhone(),
+      firstName: "Test",
+    })
     .expect(201);
   return (res.body as ApiBody<{ accessToken: string }>).data.accessToken;
 }

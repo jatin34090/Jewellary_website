@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { API, createTestContext, type ApiBody, type TestContext } from "./support/app";
 import type { Server } from "node:http";
 import { startProxyChain, type ProxyChain } from "./support/proxy-chain";
+import { uniquePhone } from "./support/phone";
 
 const RUN = randomUUID().slice(0, 8);
 const PASSWORD = "Correct-horse-1";
@@ -31,7 +32,7 @@ function emailFor(label: string): string {
 }
 
 function registerBody(email: string) {
-  return { email, password: PASSWORD, firstName: "Asha" };
+  return { email, phone: uniquePhone(), password: PASSWORD, firstName: "Asha" };
 }
 
 /** The IP stored with the newest refresh session for this account. */

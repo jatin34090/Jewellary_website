@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AnalyticsService } from "../src/modules/analytics/analytics.service";
 import { API, createTestContext, type ApiBody, type TestContext } from "./support/app";
+import { uniquePhone } from "./support/phone";
 
 const RUN = randomUUID().slice(0, 8);
 const PASSWORD = "Correct-horse-1";
@@ -385,6 +386,7 @@ async function signInAdmin(ctx: TestContext): Promise<string> {
   const register = await ctx.http.post(`${API}/auth/register`, {
     email,
     password: PASSWORD,
+    phone: uniquePhone(),
     firstName: "Admin",
   });
   if (register.status !== 201) {

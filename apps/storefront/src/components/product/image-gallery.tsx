@@ -3,6 +3,8 @@
 import Image from "next/image";
 import { useState, type MouseEvent } from "react";
 
+import { cloudinarySized } from "@/lib/uploads/cloudinary-url";
+
 interface GalleryImage {
   url: string;
   altText: string | null;
@@ -49,12 +51,13 @@ export function ImageGallery({ images, name }: { images: GalleryImage[]; name: s
         }}
       >
         <Image
-          src={current.url}
+          src={cloudinarySized(current.url, 800)}
           alt={current.altText ?? name}
           fill
+          unoptimized
           preload
           sizes="(min-width: 1024px) 50vw, 100vw"
-          className="object-cover transition-transform duration-200 ease-out"
+          className="object-contain p-4"
           style={{
             transform: zoomed ? "scale(2)" : "scale(1)",
             transformOrigin: `${origin.x}% ${origin.y}%`,
@@ -77,7 +80,14 @@ export function ImageGallery({ images, name }: { images: GalleryImage[]; name: s
                   i === index ? "border-gold" : "border-transparent"
                 }`}
               >
-                <Image src={image.url} alt="" fill sizes="80px" className="object-cover" />
+                <Image
+                  src={cloudinarySized(image.url, 40)}
+                  alt=""
+                  fill
+                  unoptimized
+                  sizes="80px"
+                  className="object-cover"
+                />
               </button>
             </li>
           ))}

@@ -70,7 +70,7 @@ export class OrdersService {
 
   async getForAdmin(
     orderNumber: string,
-  ): Promise<OrderView & { customer: { email: string; firstName: string } }> {
+  ): Promise<OrderView & { customer: { email: string | null; firstName: string } }> {
     const order = await this.prisma.order.findUnique({
       where: { orderNumber },
       include: { ...ORDER_INCLUDE, user: { select: { email: true, firstName: true } } },
@@ -91,8 +91,11 @@ export class OrdersService {
       if (next === "CANCELLED") {
         // Cancelling a paid order returns its stock to sellable levels. It does not refund the payment.
         for (const item of order.items) {
+          if (!item.variantId) {
+            throw new ConflictException(`${item.name} has no colour record to restock`);
+          }
           await tx.inventory.update({
-            where: { productId: item.productId },
+            where: { variantId: item.variantId },
             data: { quantityOnHand: { increment: item.quantity } },
           });
         }

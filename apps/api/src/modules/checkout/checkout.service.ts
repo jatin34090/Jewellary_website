@@ -17,7 +17,7 @@ import { AddressesService } from "../addresses/addresses.service";
 import { PAYMENT_GATEWAY, type PaymentGateway } from "../payments/razorpay.client";
 import { PaymentsService } from "../payments/payments.service";
 import { presentOrder, type OrderView } from "../orders/order.presenter";
-import { PricingService, type PricedCart } from "./pricing.service";
+import { effectiveUnitPrice, lineLabel, PricingService, type PricedCart } from "./pricing.service";
 import type {
   CheckoutQuoteDto,
   CreateCheckoutOrderDto,
@@ -27,6 +27,8 @@ import type {
 export interface QuoteView {
   lines: {
     productId: string;
+    variantId: string;
+    variantName: string | null;
     slug: string;
     name: string;
     unitPrice: string;
@@ -78,8 +80,10 @@ export class CheckoutService {
     return {
       lines: priced.lines.map((line) => ({
         productId: line.product.id,
+        variantId: line.variant.id,
+        variantName: line.variant.isDefault ? null : line.variant.name,
         slug: line.product.slug,
-        name: line.product.name,
+        name: lineLabel(line.product, line.variant),
         unitPrice: moneyString(line.unitPrice),
         quantity: line.quantity,
         lineTotal: moneyString(line.lineTotal),
@@ -143,15 +147,16 @@ export class CheckoutService {
         await this.assertPricesUnchanged(tx, priced);
 
         for (const line of priced.lines) {
-          // Reserve only if enough units remain after existing reservations. The WHERE clause is the lock.
+          // Reserve only if enough units of this colour remain after existing reservations.
+          // The WHERE clause is the lock.
           const reserved = await tx.$executeRaw`
             UPDATE "Inventory"
             SET "quantityReserved" = "quantityReserved" + ${line.quantity}
-            WHERE "productId" = ${line.product.id}::uuid
+            WHERE "variantId" = ${line.variant.id}::uuid
               AND "quantityOnHand" - "quantityReserved" >= ${line.quantity}`;
           if (reserved !== 1) {
             throw new ConflictException(
-              `Not enough stock for ${line.product.name} in this quantity`,
+              `Not enough stock for ${lineLabel(line.product, line.variant)} in this quantity`,
             );
           }
         }
@@ -199,8 +204,11 @@ export class CheckoutService {
             items: {
               create: priced.lines.map((line) => ({
                 productId: line.product.id,
-                sku: line.product.sku,
+                variantId: line.variant.id,
+                // The variant's SKU identifies the colour that was bought. Name and price are snapshots.
+                sku: line.variant.sku,
                 name: line.product.name,
+                variantName: line.variant.isDefault ? null : line.variant.name,
                 unitPrice: line.unitPrice,
                 quantity: line.quantity,
                 lineTotal: line.lineTotal,
@@ -305,19 +313,40 @@ export class CheckoutService {
     }
   }
 
-  /** Re-reads prices inside the transaction. If they moved since the quote, the customer must review again. */
+  /**
+   * Re-reads prices and colour status inside the transaction. If they moved since the quote, or a colour was
+   * switched off, the customer must review again.
+   */
   private async assertPricesUnchanged(
     tx: Prisma.TransactionClient,
     priced: PricedCart,
   ): Promise<void> {
-    const current = await tx.product.findMany({
-      where: { id: { in: priced.lines.map((line) => line.product.id) } },
-      select: { id: true, price: true },
+    const current = await tx.productVariant.findMany({
+      where: { id: { in: priced.lines.map((line) => line.variant.id) } },
+      select: {
+        id: true,
+        priceOverride: true,
+        isActive: true,
+        deletedAt: true,
+        product: { select: { price: true, status: true, deletedAt: true } },
+      },
     });
-    const byId = new Map(current.map((product) => [product.id, product.price]));
+    const byId = new Map(current.map((variant) => [variant.id, variant]));
     for (const line of priced.lines) {
-      const price = byId.get(line.product.id);
-      if (!price || !price.equals(line.unitPrice)) {
+      const variant = byId.get(line.variant.id);
+      if (
+        !variant ||
+        !variant.isActive ||
+        variant.deletedAt !== null ||
+        variant.product.status !== "ACTIVE" ||
+        variant.product.deletedAt !== null
+      ) {
+        throw new ConflictException(
+          "Some items in your bag are no longer available. Please review your bag.",
+        );
+      }
+      const price = effectiveUnitPrice(variant.product, variant);
+      if (!price.equals(line.unitPrice)) {
         throw new ConflictException("Prices have changed. Please review your bag and try again.");
       }
     }

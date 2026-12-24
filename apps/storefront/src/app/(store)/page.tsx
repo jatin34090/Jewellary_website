@@ -65,7 +65,7 @@ export default async function HomePage() {
           key={section.id}
           id={section.id}
           settings={settings}
-          banner={banners[0]}
+          banners={banners}
           categories={categories}
           products={section.id in data ? data[section.id as keyof typeof data] : []}
         />
@@ -77,19 +77,19 @@ export default async function HomePage() {
 function HomeSection({
   id,
   settings,
-  banner,
+  banners,
   categories,
   products,
 }: {
   id: HomeSectionId;
   settings: StorePublicSettings;
-  banner: Parameters<typeof Hero>[0]["banner"];
+  banners: Parameters<typeof Hero>[0]["banners"];
   categories: CategoryNode[];
   products: ProductSummary[];
 }): ReactNode {
   switch (id) {
     case "hero":
-      return <Hero tagline={settings.brand.tagline} banner={banner} />;
+      return <Hero tagline={settings.brand.tagline} banners={banners} />;
     case "categories":
       return (
         <section

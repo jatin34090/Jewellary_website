@@ -11,6 +11,8 @@
   --color-gold-deep: #987344;
   --color-line: #e2d3bf;
   --color-muted: #7a6b5e;
+  --color-ivory: #fcf8f2;
+  --color-champagne: #d9c39a;
 
   --font-serif: Georgia, "Times New Roman", serif;
   --font-sans: Arial, Helvetica, sans-serif;
@@ -37,5 +39,17 @@
   :focus-visible {
     outline: 2px solid var(--color-gold);
     outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Small capitals label used above headings across the store. */
+  .eyebrow {
+    @apply text-[11px] tracking-[0.3em] text-gold-deep uppercase;
+  }
+
+  /* Thin gold rule used as a divider ornament. */
+  .gold-rule {
+    @apply mx-auto block h-px w-14 bg-gold/70;
   }
 }

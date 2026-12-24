@@ -19,7 +19,7 @@ const REVENUE_STATUSES = ["PAID", "PROCESSING", "SHIPPED", "DELIVERED"] as const
 
 export interface CustomerRow {
   id: string;
-  email: string;
+  email: string | null;
   firstName: string;
   lastName: string | null;
   phone: string | null;

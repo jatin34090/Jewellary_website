@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
 
-import { InventoryPanel } from "@/components/admin/inventory-panel";
+import { VariantsPanel } from "@/components/admin/variants-panel";
 import { ProductForm } from "@/components/admin/product-form";
 import { ProductMedia } from "@/components/admin/product-media";
 import type { AdminProduct } from "@/components/admin/types";
@@ -66,7 +66,7 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
         }}
       />
       <ProductMedia product={product} onChange={setProduct} />
-      <InventoryPanel product={product} onChange={setProduct} />
+      <VariantsPanel product={product} onChange={setProduct} />
     </div>
   );
 }

@@ -9,6 +9,16 @@ const SHOP_LINKS = [
   { label: "Pendants", href: "/shop?category=pendants" },
 ];
 
+const POPULAR_SEARCHES = [
+  { label: "Rings", href: "/shop?category=rings" },
+  { label: "Earrings", href: "/shop?category=earrings" },
+  { label: "Pendants", href: "/shop?category=pendants" },
+  { label: "Bracelets", href: "/shop?category=bracelets" },
+  { label: "Anklets", href: "/shop?category=anklets" },
+  { label: "Combo sets", href: "/shop?category=combo-sets" },
+  { label: "Best selling", href: "/shop?sort=best_selling" },
+];
+
 export function SiteFooter({ brand }: { brand: StorePublicSettings["brand"] }) {
   return (
     <footer className="mt-20 bg-brown text-cream">
@@ -59,6 +69,23 @@ export function SiteFooter({ brand }: { brand: StorePublicSettings["brand"] }) {
               ))}
             </ul>
           ) : null}
+        </div>
+      </div>
+      <div className="border-t border-cream/15 px-4 py-8">
+        <div className="mx-auto max-w-7xl">
+          <p className="text-[11px] tracking-[0.25em] text-gold uppercase">Popular searches</p>
+          <ul className="mt-4 flex flex-wrap gap-2">
+            {POPULAR_SEARCHES.map((item) => (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  className="inline-block border border-cream/25 px-3 py-1.5 text-xs tracking-wide text-cream/85 transition-colors hover:border-gold hover:text-gold"
+                >
+                  {item.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
       <div className="border-t border-cream/15 px-4 py-5 text-center text-xs text-cream/60">

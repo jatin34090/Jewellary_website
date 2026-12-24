@@ -176,7 +176,7 @@ export class ShipmentsService {
       billing_pincode: address.postalCode,
       billing_state: address.state,
       billing_country: "India",
-      billing_email: order.user.email,
+      billing_email: order.user.email ?? config.fallbackEmail,
       billing_phone: address.phone,
       shipping_is_billing: true,
       order_items: order.items.map((item) => ({

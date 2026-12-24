@@ -175,3 +175,112 @@ export class SetProductVideoDto {
   @Length(1, 255)
   publicId!: string;
 }
+
+export const HEX_COLOUR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
+
+export class CreateProductVariantDto {
+  @ApiProperty({ example: "RG-ROSE-001-GLD", description: "Stored upper-case. Must be unique." })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string" ? value.trim().toUpperCase() : value,
+  )
+  @Matches(/^[A-Z0-9][A-Z0-9-]{1,62}[A-Z0-9]$/, {
+    message: "sku must be 3-64 letters, digits or hyphens",
+  })
+  sku!: string;
+
+  @ApiProperty({ example: "Gold", maxLength: 100 })
+  @Transform(trimmed)
+  @IsString()
+  @Length(1, 100)
+  name!: string;
+
+  @ApiPropertyOptional({
+    example: "#C9A227",
+    description: "Swatch colour shown on the storefront.",
+  })
+  @IsOptional()
+  @Matches(HEX_COLOUR_PATTERN, { message: "swatchHex must be a hex colour such as #C9A227" })
+  swatchHex?: string | null;
+
+  @ApiPropertyOptional({
+    format: "uri",
+    description: "Swatch image (Cloudinary URL). Used instead of a colour when set.",
+  })
+  @IsOptional()
+  @IsUrl({ protocols: ["https"], require_protocol: true })
+  @Matches(/^https:\/\/res\.cloudinary\.com\//, {
+    message: "swatchImageUrl must be a Cloudinary image URL",
+  })
+  @Length(1, 500)
+  swatchImageUrl?: string | null;
+
+  @ApiPropertyOptional({
+    example: "13499.00",
+    nullable: true,
+    description: "Price for this variant. Null uses the product price.",
+  })
+  @IsOptional()
+  @Matches(MONEY_PATTERN, {
+    message: "priceOverride must be a positive amount with up to two decimals",
+  })
+  priceOverride?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "Struck-through price for this variant." })
+  @IsOptional()
+  @Matches(MONEY_PATTERN, {
+    message: "compareAtPrice must be a positive amount with up to two decimals",
+  })
+  compareAtPrice?: string | null;
+
+  @ApiPropertyOptional({ default: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1000)
+  sortOrder?: number;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: "Show this colour's own photos and video instead of the product's.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  useOwnMedia?: boolean;
+
+  @ApiPropertyOptional({ default: 0, description: "Units on hand when the variant is created." })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100_000)
+  initialStock?: number;
+
+  @ApiPropertyOptional({
+    default: 5,
+    description: "Show LOW_STOCK when sellable units fall to this level.",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1000)
+  lowStockThreshold?: number;
+}
+
+/** Changing a variant. Stock is changed through the variant inventory endpoint, not here. */
+export class UpdateProductVariantDto extends PartialType(
+  OmitType(CreateProductVariantDto, ["initialStock", "lowStockThreshold"] as const),
+) {
+  @ApiPropertyOptional({
+    description: "Make this the default variant. The default cannot be unset directly.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  isDefault?: boolean;
+}

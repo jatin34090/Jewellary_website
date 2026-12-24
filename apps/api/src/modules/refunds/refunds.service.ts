@@ -266,6 +266,34 @@ export class RefundsService {
     });
   }
 
+  /**
+   * Puts the stock of a fully refunded order back on sale, but only when it has not already gone out or come
+   * back. A cancelled order was restocked at cancellation, so it is skipped here. A shipped or delivered order
+   * is skipped too: its goods come back through a return, not a refund. Lines with no colour record are left
+   * out and reported in the audit entry.
+   */
+  private async restockRefundedOrder(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ): Promise<number> {
+    const order = await tx.order.findUniqueOrThrow({
+      where: { id: orderId },
+      select: { status: true, items: { select: { variantId: true, quantity: true } } },
+    });
+    if (order.status !== "PAID" && order.status !== "PROCESSING") return 0;
+
+    let units = 0;
+    for (const item of order.items) {
+      if (!item.variantId) continue;
+      await tx.inventory.update({
+        where: { variantId: item.variantId },
+        data: { quantityOnHand: { increment: item.quantity } },
+      });
+      units += item.quantity;
+    }
+    return units;
+  }
+
   private async finish(
     refundId: string,
     orderId: string,
@@ -286,6 +314,7 @@ export class RefundsService {
         },
       });
 
+      let restockedUnits = 0;
       if (result.status === "PROCESSED") {
         const payment = await tx.payment.findUniqueOrThrow({
           where: { id: refund.paymentId },
@@ -297,6 +326,7 @@ export class RefundsService {
         });
         if ((processedTotal._sum.amount ?? new Prisma.Decimal(0)).gte(payment.amount)) {
           // Full refund, confirmed by Razorpay: the payment and the order both close.
+          restockedUnits = await this.restockRefundedOrder(tx, orderId);
           await tx.payment.update({ where: { id: payment.id }, data: { status: "REFUNDED" } });
           await tx.order.update({ where: { id: orderId }, data: { status: "REFUNDED" } });
         }
@@ -312,6 +342,7 @@ export class RefundsService {
             refundId,
             amount: moneyString(refund.amount),
             status: result.status,
+            restockedUnits,
           } satisfies Prisma.InputJsonObject,
         },
         tx,

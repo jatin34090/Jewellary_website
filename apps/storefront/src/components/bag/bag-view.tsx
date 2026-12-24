@@ -2,24 +2,42 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useEffect } from "react";
 
 import { AvailabilityBadge } from "@/components/product/availability-badge";
 import {
+  adoptDefaultVariants,
   bagStore,
   countItems,
+  lineKey,
   removeLine,
   setLineQuantity,
   MAX_LINE_QUANTITY,
   type BagLine,
 } from "@/lib/bag/bag";
+import type { ProductVariant } from "@/lib/api/types";
 import { formatPaise, formatPrice, toPaise } from "@/lib/money";
 import { useLocalStore } from "@/lib/storage/use-local-store";
-import { useProductsBySlugs } from "@/lib/catalogue/use-products-by-slug";
+import { useProductsBySlugs, type ProductLookup } from "@/lib/catalogue/use-products-by-slug";
 
 export function BagView() {
   const lines = useLocalStore(bagStore);
   const slugs = lines.map((line) => line.slug);
   const { loading, products } = useProductsBySlugs(slugs);
+
+  // Lines saved before colours existed are moved onto their product's default colour once it is known.
+  useEffect(() => {
+    if (!lines.some((line) => line.variantId === null)) return;
+    const defaults = new Map<string, { id: string; name: string | null }>();
+    for (const lookup of Object.values(products)) {
+      if (typeof lookup === "string") continue;
+      const fallback = lookup.variants.find((variant) => variant.isDefault);
+      if (fallback) defaults.set(lookup.id, { id: fallback.id, name: null });
+    }
+    if (defaults.size > 0) {
+      bagStore.update((current) => adoptDefaultVariants(current, defaults));
+    }
+  }, [lines, products]);
 
   if (lines.length === 0) {
     return (
@@ -38,13 +56,13 @@ export function BagView() {
     );
   }
 
-  // Subtotal uses fresh prices, and only items that can currently be bought.
+  // Subtotal uses fresh prices of each colour, and only items that can currently be bought.
   let subtotalPaise = 0;
   let purchasable = 0;
   for (const line of lines) {
-    const product = products[line.slug];
-    if (product && typeof product !== "string" && product.availability !== "OUT_OF_STOCK") {
-      subtotalPaise += toPaise(product.price) * line.quantity;
+    const variant = colourFor(line, products[line.slug]);
+    if (variant && variant.availability !== "OUT_OF_STOCK") {
+      subtotalPaise += toPaise(variant.price) * line.quantity;
       purchasable += line.quantity;
     }
   }
@@ -57,7 +75,12 @@ export function BagView() {
         </p>
         <ul className="divide-y divide-line border-y border-line">
           {lines.map((line) => (
-            <BagRow key={line.slug} line={line} lookup={products[line.slug]} loading={loading} />
+            <BagRow
+              key={lineKey(line)}
+              line={line}
+              lookup={products[line.slug]}
+              loading={loading}
+            />
           ))}
         </ul>
       </section>
@@ -94,17 +117,29 @@ export function BagView() {
   );
 }
 
+/**
+ * The colour a bag line refers to, from the fresh product data. A line with no colour yet uses the default.
+ * Returns null when that colour is no longer sold.
+ */
+function colourFor(line: BagLine, lookup: ProductLookup | undefined): ProductVariant | null {
+  if (!lookup || typeof lookup === "string") return null;
+  const variants = lookup.variants;
+  if (line.variantId) return variants.find((variant) => variant.id === line.variantId) ?? null;
+  return variants.find((variant) => variant.isDefault) ?? null;
+}
+
 function BagRow({
   line,
   lookup,
   loading,
 }: {
   line: BagLine;
-  lookup: BagLookup | undefined;
+  lookup: ProductLookup | undefined;
   loading: boolean;
 }) {
-  const product = lookup && typeof lookup !== "string" ? lookup : null;
-  const unavailable = lookup === "missing";
+  const variant = colourFor(line, lookup);
+  const unavailable = lookup === "missing" || (lookup && typeof lookup !== "string" && !variant);
+  const key = lineKey(line);
 
   return (
     <li className="flex gap-4 py-5 sm:gap-6">
@@ -119,14 +154,19 @@ function BagRow({
 
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex justify-between gap-4">
-          <Link
-            href={`/products/${line.slug}`}
-            className="font-serif text-lg text-brown hover:text-gold-deep"
-          >
-            {line.name}
-          </Link>
+          <div className="min-w-0">
+            <Link
+              href={`/products/${line.slug}`}
+              className="font-serif text-lg text-brown hover:text-gold-deep"
+            >
+              {line.name}
+            </Link>
+            {line.variantName ? (
+              <p className="text-sm text-muted">Colour: {line.variantName}</p>
+            ) : null}
+          </div>
           <p className="shrink-0 text-sm text-brown">
-            {product && !loading ? formatPrice(product.price) : ""}
+            {variant && !loading ? formatPrice(variant.price) : ""}
           </p>
         </div>
 
@@ -136,8 +176,8 @@ function BagRow({
           <p className="text-sm text-gold-deep">
             We could not check this piece. Refresh to try again.
           </p>
-        ) : product ? (
-          <AvailabilityBadge availability={product.availability} />
+        ) : variant ? (
+          <AvailabilityBadge availability={variant.availability} />
         ) : null}
 
         <div className="mt-auto flex items-center justify-between gap-4">
@@ -145,14 +185,14 @@ function BagRow({
             <div
               className="inline-flex items-center rounded border border-line bg-white"
               role="group"
-              aria-label={`Quantity for ${line.name}`}
+              aria-label={`Quantity for ${line.name}${line.variantName ? `, ${line.variantName}` : ""}`}
             >
               <button
                 type="button"
                 className="size-9 text-lg text-brown hover:bg-cream-deep"
                 aria-label="Decrease quantity"
                 onClick={() => {
-                  bagStore.update((lines) => setLineQuantity(lines, line.slug, line.quantity - 1));
+                  bagStore.update((lines) => setLineQuantity(lines, key, line.quantity - 1));
                 }}
                 disabled={line.quantity <= 1}
               >
@@ -166,7 +206,7 @@ function BagRow({
                 className="size-9 text-lg text-brown hover:bg-cream-deep disabled:opacity-40"
                 aria-label="Increase quantity"
                 onClick={() => {
-                  bagStore.update((lines) => setLineQuantity(lines, line.slug, line.quantity + 1));
+                  bagStore.update((lines) => setLineQuantity(lines, key, line.quantity + 1));
                 }}
                 disabled={line.quantity >= MAX_LINE_QUANTITY}
               >
@@ -178,7 +218,7 @@ function BagRow({
           <button
             type="button"
             onClick={() => {
-              bagStore.update((lines) => removeLine(lines, line.slug));
+              bagStore.update((lines) => removeLine(lines, key));
             }}
             className="text-xs text-muted underline-offset-4 hover:text-brown hover:underline"
           >
@@ -189,5 +229,3 @@ function BagRow({
     </li>
   );
 }
-
-type BagLookup = ReturnType<typeof useProductsBySlugs>["products"][string];

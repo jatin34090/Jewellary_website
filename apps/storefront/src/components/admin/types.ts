@@ -18,6 +18,28 @@ export interface AdminProductImage {
   isPrimary: boolean;
 }
 
+/** One colour of a product, with its own price and stock. */
+export interface AdminVariant {
+  id: string;
+  sku: string;
+  name: string;
+  swatchHex: string | null;
+  swatchImageUrl: string | null;
+  /** false: shoppers see the product's photos and video. true: this colour's own. */
+  useOwnMedia: boolean;
+  images: AdminProductImage[];
+  videoUrl: string | null;
+  videoPublicId: string | null;
+  priceOverride: string | null;
+  /** The price the shopper pays for this colour. */
+  price: string;
+  compareAtPrice: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  inventory: AdminInventory | null;
+}
+
 export interface AdminProduct {
   id: string;
   sku: string;
@@ -35,7 +57,9 @@ export interface AdminProduct {
   images: AdminProductImage[];
   videoUrl: string | null;
   videoPublicId: string | null;
+  /** Stock of the default colour. Use `variants` for per-colour figures. */
   inventory: AdminInventory | null;
+  variants: AdminVariant[];
 }
 
 export interface AdminProductPage {
@@ -47,8 +71,11 @@ export interface AdminProductPage {
 
 export interface AdminOrderItem {
   productId: string;
+  variantId: string | null;
   sku: string;
   name: string;
+  /** The colour bought, e.g. "Gold". Null for single-colour products. */
+  variantName: string | null;
   unitPrice: string;
   quantity: number;
   lineTotal: string;

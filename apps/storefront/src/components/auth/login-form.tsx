@@ -7,6 +7,7 @@ import { useState, type SyntheticEvent } from "react";
 import { ApiError } from "@/lib/api/errors";
 import { signIn } from "@/lib/session/session";
 import { Button, Field, Notice, TextInput } from "@/components/ui/form";
+import { PasswordInput } from "@/components/ui/password-input";
 
 export function LoginForm({
   next,
@@ -18,21 +19,21 @@ export function LoginForm({
   adminHint?: boolean;
 }) {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const submit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!email.trim() || !password) {
-      setError("Enter your email and password.");
+    if (!identifier.trim() || !password) {
+      setError("Enter your mobile number or email, and your password.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const user = await signIn(email.trim(), password);
+      const user = await signIn(identifier.trim(), password);
       // Staff without an explicit destination land in the admin panel.
       const fallback = user.role === "CUSTOMER" ? "/account" : "/admin";
       router.replace(next !== "/" ? next : fallback);
@@ -57,21 +58,19 @@ export function LoginForm({
 
       <form onSubmit={(event) => void submit(event)} noValidate className="mt-8 grid gap-5">
         {error ? <Notice tone="error">{error}</Notice> : null}
-        <Field label="Email" htmlFor="login-email">
+        <Field label="Mobile number or email" htmlFor="login-identifier">
           <TextInput
-            id="login-email"
-            type="email"
-            autoComplete="email"
-            value={email}
+            id="login-identifier"
+            autoComplete="username"
+            value={identifier}
             onChange={(e) => {
-              setEmail(e.target.value);
+              setIdentifier(e.target.value);
             }}
           />
         </Field>
         <Field label="Password" htmlFor="login-password">
-          <TextInput
+          <PasswordInput
             id="login-password"
-            type="password"
             autoComplete="current-password"
             value={password}
             onChange={(e) => {
@@ -82,6 +81,12 @@ export function LoginForm({
         <Button type="submit" disabled={busy} className="w-full py-3.5">
           {busy ? "Signing in…" : "Sign in"}
         </Button>
+        <Link
+          href="/forgot-password"
+          className="text-center text-sm text-brown underline underline-offset-4"
+        >
+          Forgot password?
+        </Link>
       </form>
 
       {!adminHint ? (

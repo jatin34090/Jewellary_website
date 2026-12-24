@@ -7,16 +7,17 @@ import { useState, type SyntheticEvent } from "react";
 import { ApiError } from "@/lib/api/errors";
 import { signUp } from "@/lib/session/session";
 import { Button, Field, Notice, TextInput } from "@/components/ui/form";
+import { PasswordInput } from "@/components/ui/password-input";
 
-const PHONE = /^\+?[0-9]{10,15}$/;
+const PHONE = /^\+?[0-9 ()-]{10,20}$/;
 
 export function RegisterForm({ next }: { next: string }) {
   const router = useRouter();
   const [values, setValues] = useState({
     firstName: "",
     lastName: "",
-    email: "",
     phone: "",
+    email: "",
     password: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -28,19 +29,22 @@ export function RegisterForm({ next }: { next: string }) {
   };
 
   const validate = () => {
-    const next: Record<string, string> = {};
-    if (!values.firstName.trim()) next["firstName"] = "Enter your first name";
-    if (!/^\S+@\S+\.\S+$/.test(values.email.trim())) next["email"] = "Enter a valid email address";
-    if (values.phone.trim() && !PHONE.test(values.phone.trim()))
-      next["phone"] = "Enter a 10-digit mobile number";
+    const found: Record<string, string> = {};
+    if (!values.firstName.trim()) found["firstName"] = "Enter your first name";
+    if (!PHONE.test(values.phone.trim()) || values.phone.replace(/\D/g, "").length < 10) {
+      found["phone"] = "Enter your 10-digit mobile number. We text a code to confirm it.";
+    }
+    if (values.email.trim() && !/^\S+@\S+\.\S+$/.test(values.email.trim())) {
+      found["email"] = "Enter a valid email address, or leave this empty";
+    }
     if (
       values.password.length < 8 ||
       !/[A-Za-z]/.test(values.password) ||
       !/\d/.test(values.password)
     ) {
-      next["password"] = "Use at least 8 characters, with a letter and a number";
+      found["password"] = "Use at least 8 characters, with a letter and a number";
     }
-    return next;
+    return found;
   };
 
   const submit = async (event: SyntheticEvent<HTMLFormElement>) => {
@@ -53,11 +57,11 @@ export function RegisterForm({ next }: { next: string }) {
     setError(null);
     try {
       await signUp({
-        email: values.email.trim(),
+        phone: values.phone.trim(),
+        email: values.email.trim() || undefined,
         password: values.password,
         firstName: values.firstName.trim(),
         lastName: values.lastName.trim() || undefined,
-        phone: values.phone.trim() || undefined,
       });
       router.replace(next);
       router.refresh();
@@ -103,7 +107,19 @@ export function RegisterForm({ next }: { next: string }) {
             />
           </Field>
         </div>
-        <Field label="Email" htmlFor="reg-email" error={errors["email"]}>
+        <Field label="Mobile number" htmlFor="reg-phone" error={errors["phone"]}>
+          <TextInput
+            id="reg-phone"
+            type="tel"
+            autoComplete="tel"
+            placeholder="+91 98765 43210"
+            value={values.phone}
+            onChange={(e) => {
+              set("phone", e.target.value);
+            }}
+          />
+        </Field>
+        <Field label="Email (optional)" htmlFor="reg-email" error={errors["email"]}>
           <TextInput
             id="reg-email"
             type="email"
@@ -114,26 +130,14 @@ export function RegisterForm({ next }: { next: string }) {
             }}
           />
         </Field>
-        <Field label="Mobile number (optional)" htmlFor="reg-phone" error={errors["phone"]}>
-          <TextInput
-            id="reg-phone"
-            type="tel"
-            autoComplete="tel"
-            value={values.phone}
-            onChange={(e) => {
-              set("phone", e.target.value);
-            }}
-          />
-        </Field>
         <Field
           label="Password"
           htmlFor="reg-password"
           error={errors["password"]}
           hint="At least 8 characters, with a letter and a number."
         >
-          <TextInput
+          <PasswordInput
             id="reg-password"
-            type="password"
             autoComplete="new-password"
             value={values.password}
             onChange={(e) => {

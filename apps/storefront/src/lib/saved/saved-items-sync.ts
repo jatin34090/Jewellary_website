@@ -103,6 +103,8 @@ export function startSavedItemsSync(): () => void {
   };
 }
 
-function toSavedLine(line: BagLine): { slug: string; quantity: number } {
-  return { slug: line.slug, quantity: line.quantity };
+function toSavedLine(line: BagLine): { slug: string; quantity: number; variantId?: string } {
+  return line.variantId
+    ? { slug: line.slug, quantity: line.quantity, variantId: line.variantId }
+    : { slug: line.slug, quantity: line.quantity };
 }

@@ -15,6 +15,7 @@ import type {
 import { PaymentsService } from "../src/modules/payments/payments.service";
 import { ShipmentsService } from "../src/modules/shipping/shipments.service";
 import { ShiprocketClient } from "../src/modules/shipping/shiprocket.client";
+import { uniquePhone } from "./support/phone";
 
 const KEY_ID = "rzp_test_shipments";
 const KEY_SECRET = "shipments-key-secret";
@@ -145,7 +146,12 @@ describe("Shipment booking", () => {
 
   async function register(email: string): Promise<{ id: string; token: string }> {
     const res = await ctx.http
-      .post(`${API}/auth/register`, { email, password: PASSWORD, firstName: "Ship" })
+      .post(`${API}/auth/register`, {
+        email,
+        password: PASSWORD,
+        phone: uniquePhone(),
+        firstName: "Ship",
+      })
       .expect(201);
     const data = (res.body as ApiBody<{ accessToken: string; user: { id: string } }>).data;
     return { id: data.user.id, token: data.accessToken };

@@ -11,12 +11,11 @@ export function SectionHeading({
 }) {
   return (
     <header className="mb-10 text-center">
-      {eyebrow ? (
-        <p className="mb-3 text-xs tracking-[0.25em] text-gold-deep uppercase">{eyebrow}</p>
-      ) : null}
-      <h2 id={id} className="font-serif text-3xl text-brown sm:text-4xl">
+      {eyebrow ? <p className="eyebrow mb-4">{eyebrow}</p> : null}
+      <h2 id={id} className="font-serif text-3xl leading-tight text-brown sm:text-4xl">
         {title}
       </h2>
+      <span className="gold-rule mt-6" aria-hidden="true" />
       {description ? (
         <p className="mx-auto mt-3 max-w-xl text-sm text-muted">{description}</p>
       ) : null}

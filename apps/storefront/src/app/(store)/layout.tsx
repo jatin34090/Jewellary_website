@@ -2,11 +2,16 @@ import type { ReactNode } from "react";
 
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
+import { getCategoryTree, withFallback } from "@/lib/catalogue/queries";
 import { getStoreSettings } from "@/lib/store/queries";
+import type { CategoryNode } from "@/lib/api/types";
 
 /** Layout for the customer-facing shop: announcement bar, header, content and footer. */
 export default async function StoreLayout({ children }: { children: ReactNode }) {
-  const settings = await getStoreSettings();
+  const [settings, categories] = await Promise.all([
+    getStoreSettings(),
+    withFallback<CategoryNode[]>(getCategoryTree, [], "categories"),
+  ]);
   return (
     <>
       <a
@@ -18,7 +23,7 @@ export default async function StoreLayout({ children }: { children: ReactNode })
       <div className="bg-brown px-4 py-2 text-center text-[11px] tracking-[0.18em] text-cream/90 uppercase">
         {settings.brand.tagline}
       </div>
-      <SiteHeader brand={settings.brand} />
+      <SiteHeader brand={settings.brand} categories={categories} />
       <main id="main" className="flex-1">
         {children}
       </main>

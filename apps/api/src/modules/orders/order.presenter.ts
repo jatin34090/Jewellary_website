@@ -20,8 +20,11 @@ export interface OrderView {
   couponCode: string | null;
   items: {
     productId: string;
+    variantId: string | null;
     sku: string;
     name: string;
+    /** The colour bought, e.g. "Gold". Null for single-variant products. */
+    variantName: string | null;
     unitPrice: string;
     quantity: number;
     lineTotal: string;
@@ -54,8 +57,10 @@ export function presentOrder(order: OrderWithDetails): OrderView {
     couponCode: order.couponCode,
     items: order.items.map((item) => ({
       productId: item.productId,
+      variantId: item.variantId,
       sku: item.sku,
       name: item.name,
+      variantName: item.variantName,
       unitPrice: moneyString(item.unitPrice),
       quantity: item.quantity,
       lineTotal: moneyString(item.lineTotal),

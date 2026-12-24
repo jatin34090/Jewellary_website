@@ -6,6 +6,7 @@ import type {
   CategoryNode,
   CursorPage,
   ProductDetail,
+  ProductReviews,
   ProductSummary,
 } from "../api/types";
 import { toQueryString } from "./query-string";
@@ -39,6 +40,15 @@ export function getProductPage(query: ProductQuery): Promise<CursorPage<ProductS
  * Not cached: a cached copy could show a product that was just archived, or a stale price or stock status.
  * Listings keep the short cache window. Product detail gets API-side caching in Phase 7.
  */
+/** Approved reviews for one product. Empty when the API is unreachable, so the page still renders. */
+export async function getProductReviews(slug: string): Promise<ProductReviews> {
+  const reviews = await apiGetOrNull<ProductReviews>(
+    `/products/${encodeURIComponent(slug)}/reviews`,
+    { revalidate: 0 },
+  );
+  return reviews ?? { rating: { average: null, count: 0 }, items: [] };
+}
+
 export function getProductDetail(slug: string): Promise<ProductDetail | null> {
   return apiGetOrNull<ProductDetail>(`/products/${encodeURIComponent(slug)}`, { revalidate: 0 });
 }

@@ -18,7 +18,14 @@ interface OrderDetailData {
   tax: string;
   total: string;
   couponCode: string | null;
-  items: { name: string; sku: string; unitPrice: string; quantity: number; lineTotal: string }[];
+  items: {
+    name: string;
+    sku: string;
+    variantName: string | null;
+    unitPrice: string;
+    quantity: number;
+    lineTotal: string;
+  }[];
   shippingAddress: {
     fullName: string;
     line1: string;
@@ -128,7 +135,11 @@ export function OrderDetail({
           {order.items.map((item) => (
             <li key={item.sku} className="flex justify-between gap-4 py-3">
               <span className="text-brown">
-                {item.name} <span className="text-muted">× {item.quantity}</span>
+                {item.name}
+                {item.variantName ? (
+                  <span className="text-muted"> · {item.variantName}</span>
+                ) : null}{" "}
+                <span className="text-muted">× {item.quantity}</span>
               </span>
               <span className="text-brown">{formatPrice(item.lineTotal)}</span>
             </li>

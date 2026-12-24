@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { API, createTestContext, type ApiBody, type TestContext } from "./support/app";
+import { uniquePhone } from "./support/phone";
 
 const RUN = randomUUID().slice(0, 8);
 const CATEGORY_SLUG = `e2e-cat-${RUN}`;
@@ -514,7 +515,12 @@ async function createCategory(
 async function signIn(ctx: TestContext, role: "CUSTOMER" | "ADMIN"): Promise<string> {
   const email = `e2e-${RUN}-${role.toLowerCase()}-${randomUUID()}@example.com`;
   const register = await ctx.http
-    .post(`${API}/auth/register`, { email, password: PASSWORD, firstName: "Test" })
+    .post(`${API}/auth/register`, {
+      email,
+      password: PASSWORD,
+      phone: uniquePhone(),
+      firstName: "Test",
+    })
     .expect(201);
   if (role === "ADMIN") {
     await ctx.prisma.user.update({ where: { email }, data: { role: "ADMIN" } });

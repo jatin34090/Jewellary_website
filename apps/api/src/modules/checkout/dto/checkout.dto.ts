@@ -23,6 +23,15 @@ export class CheckoutItemDto {
   @IsUUID()
   productId!: string;
 
+  @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "The colour (variant) being bought. Omit it to buy the product's default variant, as older clients do.",
+  })
+  @IsOptional()
+  @IsUUID()
+  variantId?: string;
+
   @ApiProperty({ minimum: 1, maximum: MAX_LINE_QUANTITY })
   @Type(() => Number)
   @IsInt()

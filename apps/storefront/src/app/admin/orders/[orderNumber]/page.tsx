@@ -175,6 +175,11 @@ export default function AdminOrderPage({ params }: { params: Promise<{ orderNumb
               <tr key={item.sku}>
                 <td className="py-3 text-brown">
                   {item.name}
+                  {item.variantName ? (
+                    <span className="block text-xs text-brown-soft">
+                      Colour: {item.variantName}
+                    </span>
+                  ) : null}
                   <span className="block text-xs text-muted">{item.sku}</span>
                 </td>
                 <td className="py-3 text-brown-soft">{item.quantity}</td>

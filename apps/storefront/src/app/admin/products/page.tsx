@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useEffect, useState, type SyntheticEvent } from "react";
 
@@ -7,6 +9,7 @@ import { Button, Field, Notice, SelectInput, TextInput } from "@/components/ui/f
 import type { AdminProductPage, AdminProduct } from "@/components/admin/types";
 import { ApiError } from "@/lib/api/errors";
 import { formatPrice } from "@/lib/money";
+import { cloudinarySized } from "@/lib/uploads/cloudinary-url";
 import { authorizedRequest } from "@/lib/session/session";
 
 const PAGE_SIZE = 20;
@@ -150,47 +153,135 @@ export default function ProductsPage() {
 }
 
 function ProductRow({ product }: { product: AdminProduct }) {
-  const inv = product.inventory;
+  const [previewOpen, setPreviewOpen] = useState(false);
+  useEffect(() => {
+    if (!previewOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [previewOpen]);
+  // Stock across every colour of the product. Single-colour products have one line.
+  const stocked = product.variants.flatMap((variant) =>
+    variant.inventory ? [variant.inventory] : [],
+  );
+  const inv =
+    stocked.length > 0
+      ? {
+          quantityOnHand: stocked.reduce((sum, level) => sum + level.quantityOnHand, 0),
+          quantityReserved: stocked.reduce((sum, level) => sum + level.quantityReserved, 0),
+        }
+      : null;
   const statusLabel =
     product.status === "ACTIVE" ? "Live" : product.status === "DRAFT" ? "Draft" : "Archived";
   return (
-    <tr className="align-middle">
-      <td className="px-4 py-3">
-        <p className="font-medium text-brown">{product.name}</p>
-        <p className="text-xs text-muted">{product.sku}</p>
-      </td>
-      <td className="px-4 py-3 text-brown">{formatPrice(product.price)}</td>
-      <td className="px-4 py-3 text-brown-soft">
-        {inv ? (
-          <>
-            {inv.quantityOnHand - inv.quantityReserved} sellable
-            <span className="block text-xs text-muted">
-              {inv.quantityOnHand} on hand · {inv.quantityReserved} reserved
-            </span>
-          </>
-        ) : (
-          "—"
-        )}
-      </td>
-      <td className="px-4 py-3">
-        <span
-          className={`rounded px-2 py-1 text-xs ${product.status === "ACTIVE" ? "bg-brown text-cream" : "bg-cream-deep text-brown-soft"}`}
-        >
-          {statusLabel}
-        </span>
-      </td>
-      <td className="px-4 py-3 text-xs text-muted">
-        {product.images.length} photo{product.images.length === 1 ? "" : "s"}
-        {product.videoUrl ? " · video" : ""}
-      </td>
-      <td className="px-4 py-3 text-right">
-        <Link
-          href={`/admin/products/${product.id}`}
-          className="text-brown underline-offset-4 hover:underline"
-        >
-          Edit
-        </Link>
-      </td>
-    </tr>
+    <>
+      <tr className="align-middle">
+        <td className="px-4 py-3">
+          <div className="flex items-center gap-3">
+            {product.images[0] ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewOpen(true);
+                }}
+                aria-label={`View the photo of ${product.name} larger`}
+                className="relative size-12 shrink-0 cursor-zoom-in overflow-hidden rounded bg-sand"
+              >
+                <Image
+                  src={cloudinarySized(product.images[0].url, 48)}
+                  alt=""
+                  fill
+                  unoptimized
+                  sizes="48px"
+                  className="object-cover"
+                />
+              </button>
+            ) : (
+              <div className="size-12 shrink-0 rounded bg-sand" />
+            )}
+            <div className="min-w-0">
+              <p className="font-medium text-brown">{product.name}</p>
+              <p className="text-xs text-muted">{product.sku}</p>
+            </div>
+          </div>
+        </td>
+        <td className="px-4 py-3 text-brown">{formatPrice(product.price)}</td>
+        <td className="px-4 py-3 text-brown-soft">
+          {inv ? (
+            <>
+              {inv.quantityOnHand - inv.quantityReserved} sellable
+              <span className="block text-xs text-muted">
+                {inv.quantityOnHand} on hand · {inv.quantityReserved} reserved
+                {product.variants.length > 1 ? ` · ${product.variants.length} colours` : ""}
+              </span>
+            </>
+          ) : (
+            "—"
+          )}
+        </td>
+        <td className="px-4 py-3">
+          <span
+            className={`rounded px-2 py-1 text-xs ${product.status === "ACTIVE" ? "bg-brown text-cream" : "bg-cream-deep text-brown-soft"}`}
+          >
+            {statusLabel}
+          </span>
+        </td>
+        <td className="px-4 py-3 text-xs text-muted">
+          {product.images.length} photo{product.images.length === 1 ? "" : "s"}
+          {product.videoUrl ? " · video" : ""}
+        </td>
+        <td className="px-4 py-3 text-right">
+          <Link
+            href={`/admin/products/${product.id}`}
+            className="text-brown underline-offset-4 hover:underline"
+          >
+            Edit
+          </Link>
+        </td>
+      </tr>
+      {previewOpen && product.images[0]
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${product.name} photo`}
+              onClick={() => {
+                setPreviewOpen(false);
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewOpen(false);
+                }}
+                className="absolute top-4 right-4 rounded bg-cream px-3 py-2 text-xs font-medium tracking-wide text-brown uppercase"
+              >
+                Close
+              </button>
+              <div
+                className="relative h-[85vh] w-full max-w-4xl"
+                onClick={(event) => {
+                  event.stopPropagation();
+                }}
+              >
+                <Image
+                  src={product.images[0].url}
+                  alt={product.images[0].altText ?? product.name}
+                  fill
+                  unoptimized
+                  sizes="90vw"
+                  className="object-contain"
+                />
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }

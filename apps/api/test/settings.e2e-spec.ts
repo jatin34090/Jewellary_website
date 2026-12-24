@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { API, createTestContext, type ApiBody, type TestContext } from "./support/app";
+import { uniquePhone } from "./support/phone";
 
 const RUN = randomUUID().slice(0, 8);
 // Banners must sit on the configured Cloudinary account, so the tests use that cloud name when it is set.
@@ -101,7 +102,12 @@ describe("Shipping, tax, store settings, banners and customers", () => {
 
   async function register(email: string): Promise<{ token: string }> {
     const res = await ctx.http
-      .post(`${API}/auth/register`, { email, password: PASSWORD, firstName: "E2E" })
+      .post(`${API}/auth/register`, {
+        email,
+        password: PASSWORD,
+        phone: uniquePhone(),
+        firstName: "E2E",
+      })
       .expect(201);
     return { token: (res.body as ApiBody<{ accessToken: string }>).data.accessToken };
   }

@@ -9,6 +9,8 @@ export interface Integrations {
         email: string;
         password: string;
         pickupLocation: string;
+        /** Used as the billing email for customers who have no email on their account. */
+        fallbackEmail: string;
         defaultWeightKg: number;
         defaultLengthCm: number;
         defaultBreadthCm: number;
@@ -16,6 +18,14 @@ export interface Integrations {
       }
     | undefined;
   cloudinary: { cloudName: string; apiKey: string; apiSecret: string; folder: string } | undefined;
+  /** MSG91 SMS for phone OTPs. */
+  sms: { authKey: string; templateId: string } | undefined;
+  /** SMTP for email verification and password-reset links. */
+  mail:
+    | { host: string; port: number; secure: boolean; user: string; password: string; from: string }
+    | undefined;
+  /** Public storefront URL, used to build links in emails. */
+  webAppUrl: string;
   reservationMinutes: number;
   orderSweepIntervalMs: number;
 }
@@ -44,7 +54,28 @@ export function loadIntegrations(source: NodeJS.ProcessEnv = process.env): Integ
   const cloudKey = value(source, "CLOUDINARY_API_KEY");
   const cloudSecret = value(source, "CLOUDINARY_API_SECRET");
 
+  const smsKey = value(source, "MSG91_AUTH_KEY");
+  const smsTemplate = value(source, "MSG91_OTP_TEMPLATE_ID");
+
+  const mailHost = value(source, "SMTP_HOST");
+  const mailUser = value(source, "SMTP_USER");
+  const mailPassword = value(source, "SMTP_PASSWORD");
+  const mailFrom = value(source, "SMTP_FROM");
+
   return {
+    sms: smsKey && smsTemplate ? { authKey: smsKey, templateId: smsTemplate } : undefined,
+    mail:
+      mailHost && mailUser && mailPassword && mailFrom
+        ? {
+            host: mailHost,
+            port: number(source, "SMTP_PORT", 587),
+            secure: value(source, "SMTP_SECURE") === "true",
+            user: mailUser,
+            password: mailPassword,
+            from: mailFrom,
+          }
+        : undefined,
+    webAppUrl: (value(source, "WEB_APP_URL") ?? "http://localhost:3000").replace(/\/$/, ""),
     razorpay:
       razorpayKeyId && razorpayKeySecret
         ? {
@@ -59,6 +90,7 @@ export function loadIntegrations(source: NodeJS.ProcessEnv = process.env): Integ
             email: shipEmail,
             password: shipPassword,
             pickupLocation: shipPickup,
+            fallbackEmail: shipEmail,
             defaultWeightKg: number(source, "SHIPROCKET_DEFAULT_WEIGHT_KG", 0.1),
             defaultLengthCm: number(source, "SHIPROCKET_DEFAULT_LENGTH_CM", 10),
             defaultBreadthCm: number(source, "SHIPROCKET_DEFAULT_BREADTH_CM", 10),

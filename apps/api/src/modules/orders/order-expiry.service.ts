@@ -88,10 +88,15 @@ export class OrderExpiryService implements OnModuleInit, OnModuleDestroy {
         if (moved.count === 0) return false;
 
         for (const item of order.items) {
+          if (!item.variantId) {
+            throw new Error(
+              `Order ${order.orderNumber} has a line without a colour; stock cannot be released`,
+            );
+          }
           await tx.$executeRaw`
             UPDATE "Inventory"
             SET "quantityReserved" = GREATEST("quantityReserved" - ${item.quantity}, 0)
-            WHERE "productId" = ${item.productId}::uuid`;
+            WHERE "variantId" = ${item.variantId}::uuid`;
         }
         if (order.couponId) {
           await tx.$executeRaw`

@@ -24,9 +24,11 @@ import { ListAdminProductsQueryDto } from "./dto/catalogue-query.dto";
 import {
   AddProductImageDto,
   CreateProductDto,
+  CreateProductVariantDto,
   SetProductVideoDto,
   UpdateProductDto,
   UpdateProductImageDto,
+  UpdateProductVariantDto,
 } from "./dto/product.dto";
 import type { AdminProductView } from "./product.views";
 
@@ -136,19 +138,120 @@ export class AdminProductsController {
     await this.products.removeVideo(id, actor.id);
   }
 
+  @Post(":id/variants")
+  @ApiOperation({ summary: "Add a colour (variant) to a product" })
+  createVariant(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: CreateProductVariantDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ): Promise<AdminProductView> {
+    return this.products.createVariant(id, dto, actor.id);
+  }
+
+  @Patch(":id/variants/:variantId")
+  @ApiOperation({ summary: "Rename, reprice, re-swatch, deactivate or make default a colour" })
+  updateVariant(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+    @Body() dto: UpdateProductVariantDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ): Promise<AdminProductView> {
+    return this.products.updateVariant(id, variantId, dto, actor.id);
+  }
+
+  @Delete(":id/variants/:variantId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Remove a colour. Order history keeps it." })
+  async removeVariant(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+    @CurrentUser() actor: AuthenticatedUser,
+  ): Promise<void> {
+    await this.products.removeVariant(id, variantId, actor.id);
+  }
+
+  @Post(":id/variants/:variantId/images")
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: "Add a photo to one colour (shown when the colour uses its own media)" })
+  addVariantImage(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+    @Body() dto: AddProductImageDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ): Promise<AdminProductView> {
+    return this.products.addVariantImage(id, variantId, dto, actor.id);
+  }
+
+  @Delete(":id/variants/:variantId/images/:imageId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Remove a photo from one colour" })
+  removeVariantImage(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+    @Param("imageId", ParseUUIDPipe) imageId: string,
+    @CurrentUser() actor: AuthenticatedUser,
+  ): Promise<void> {
+    return this.products.removeVariantImage(id, variantId, imageId, actor.id);
+  }
+
+  @Put(":id/variants/:variantId/video")
+  @ApiOperation({ summary: "Set the video of one colour (replaces any existing one)" })
+  setVariantVideo(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+    @Body() dto: SetProductVideoDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ): Promise<AdminProductView> {
+    return this.products.setVariantVideo(id, variantId, dto, actor.id);
+  }
+
+  @Delete(":id/variants/:variantId/video")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Remove the video of one colour" })
+  async removeVariantVideo(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+    @CurrentUser() actor: AuthenticatedUser,
+  ): Promise<void> {
+    await this.products.removeVariantVideo(id, variantId, actor.id);
+  }
+
+  @Get(":id/variants/:variantId/inventory")
+  @ApiOperation({ summary: "Get stock levels for one colour" })
+  getVariantInventory(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+  ): Promise<InventoryView> {
+    return this.inventory.getForVariant(id, variantId);
+  }
+
+  @Patch(":id/variants/:variantId/inventory")
+  @ApiOperation({ summary: "Set or adjust stock for one colour. Every change is audited." })
+  async adjustVariantInventory(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+    @Body() dto: AdjustInventoryDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ): Promise<InventoryView> {
+    return this.inventory.adjust(id, variantId, dto, actor.id);
+  }
+
   @Get(":id/inventory")
-  @ApiOperation({ summary: "Get stock levels for a product" })
-  getInventory(@Param("id", ParseUUIDPipe) id: string): Promise<InventoryView> {
-    return this.inventory.getForProduct(id);
+  @ApiOperation({ summary: "Get stock levels for the default colour (single-variant products)" })
+  async getInventory(@Param("id", ParseUUIDPipe) id: string): Promise<InventoryView> {
+    return this.inventory.getForVariant(id, await this.inventory.defaultVariantId(id));
   }
 
   @Patch(":id/inventory")
-  @ApiOperation({ summary: "Set or adjust stock. Every change is written to the audit log." })
-  adjustInventory(
+  @ApiOperation({
+    summary:
+      "Set or adjust stock for the default colour (single-variant products). Every change is audited.",
+  })
+  async adjustInventory(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: AdjustInventoryDto,
     @CurrentUser() actor: AuthenticatedUser,
   ): Promise<InventoryView> {
-    return this.inventory.adjust(id, dto, actor.id);
+    return this.inventory.adjust(id, await this.inventory.defaultVariantId(id), dto, actor.id);
   }
 }

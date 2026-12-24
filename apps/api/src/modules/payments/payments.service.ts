@@ -198,9 +198,14 @@ export class PaymentsService {
 
     // Reserved units become sold units. The guards catch any drift between reservation and sale.
     for (const item of order.items) {
+      if (!item.variantId) {
+        throw new ConflictException(
+          `Stock records for ${item.name} need review before this order can be paid`,
+        );
+      }
       const sold = await tx.inventory.updateMany({
         where: {
-          productId: item.productId,
+          variantId: item.variantId,
           quantityOnHand: { gte: item.quantity },
           quantityReserved: { gte: item.quantity },
         },

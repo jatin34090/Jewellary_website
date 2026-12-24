@@ -6,8 +6,8 @@ export class PublicUserDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
 
-  @ApiProperty({ format: "email" })
-  email!: string;
+  @ApiPropertyOptional({ format: "email", nullable: true, type: String })
+  email!: string | null;
 
   @ApiProperty()
   firstName!: string;
@@ -17,6 +17,12 @@ export class PublicUserDto {
 
   @ApiPropertyOptional({ nullable: true, type: String })
   phone!: string | null;
+
+  @ApiProperty()
+  phoneVerified!: boolean;
+
+  @ApiProperty()
+  emailVerified!: boolean;
 
   @ApiProperty({ enum: UserRole, enumName: "UserRole" })
   role!: UserRole;

@@ -113,31 +113,67 @@ enum BannerPlacement {
 
 model User {
   id              String    @id @default(uuid(7)) @db.Uuid
-  email           String    @unique @db.VarChar(255) // stored lower-cased
+  // Optional. Stored lower-cased when present. Unique among the accounts that have one.
+  email           String?   @unique @db.VarChar(255)
   passwordHash    String    @db.VarChar(255)
   firstName       String    @db.VarChar(100)
   lastName        String?   @db.VarChar(100)
+  // Required at registration. Accounts created before the rule may still lack one until they add it.
   phone           String?   @unique @db.VarChar(20)
   role            UserRole  @default(CUSTOMER)
   isActive        Boolean   @default(true)
+  phoneVerifiedAt DateTime?
   emailVerifiedAt DateTime?
   lastLoginAt     DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   deletedAt       DateTime?
 
-  addresses      Address[]
-  refreshTokens  RefreshToken[]
-  cart           Cart?
-  wishlist       Wishlist?
-  orders         Order[]
-  reviews        Review[]
-  auditLogs      AuditLog[]
-  settingUpdates StoreSetting[]
-  refundsIssued  Refund[]
+  addresses         Address[]
+  refreshTokens     RefreshToken[]
+  cart              Cart?
+  wishlist          Wishlist?
+  orders            Order[]
+  reviews           Review[]
+  auditLogs         AuditLog[]
+  settingUpdates    StoreSetting[]
+  refundsIssued     Refund[]
+  verificationCodes VerificationCode[]
 
   @@index([role])
   @@index([deletedAt])
+}
+
+enum VerificationPurpose {
+  VERIFY_PHONE
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+enum VerificationChannel {
+  SMS
+  EMAIL
+  /// A single-use token issued after a code is checked. Never sent to the user.
+  TOKEN
+}
+
+/// One-time codes and links. Only a SHA-256 hash of the code or token is stored. Each row is used once.
+model VerificationCode {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  userId      String?             @db.Uuid
+  purpose     VerificationPurpose
+  channel     VerificationChannel
+  destination String              @db.VarChar(255)
+  codeHash    String              @db.VarChar(64)
+  attempts    Int                 @default(0)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime            @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([destination, purpose])
+  @@index([userId, purpose])
 }
 
 /// Refresh tokens are stored only as SHA-256 hashes. Rotation sets revokedAt and replacedById.
@@ -228,7 +264,7 @@ model Product {
 
   images        ProductImage[]
   categories    ProductCategory[]
-  inventory     Inventory?
+  variants      ProductVariant[]
   cartItems     CartItem[]
   wishlistItems WishlistItem[]
   orderItems    OrderItem[]
@@ -268,16 +304,63 @@ model ProductCategory {
   @@index([categoryId])
 }
 
-/// One row per product. Quantities are guarded by CHECK constraints added in a manual migration.
+/// A sellable colour (or other option) of a product. The variant is the unit of stock, price and sale.
+/// Every product has at least one variant. A product without options has one variant named "Default".
+model ProductVariant {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  productId      String    @db.Uuid
+  sku            String    @unique @db.VarChar(64)
+  name           String    @db.VarChar(100)
+  swatchHex      String?   @db.VarChar(7) // e.g. #C9A227, shown as the colour swatch
+  swatchImageUrl String?   @db.VarChar(500)
+  // false: the shopper sees the product's photos and video. true: this colour's own photos and video.
+  useOwnMedia    Boolean   @default(false)
+  videoUrl       String?   @db.VarChar(500)
+  videoPublicId  String?   @db.VarChar(255)
+  priceOverride  Decimal?  @db.Decimal(12, 2) // null means the product price applies
+  compareAtPrice Decimal?  @db.Decimal(12, 2)
+  isDefault      Boolean   @default(false)
+  sortOrder      Int       @default(0)
+  isActive       Boolean   @default(true)
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  product    Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  inventory  Inventory?
+  images     ProductVariantImage[]
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([productId, deletedAt])
+}
+
+/// A photo of one colour. Used only when the variant has useOwnMedia set.
+model ProductVariantImage {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  variantId String   @db.Uuid
+  url       String   @db.VarChar(500)
+  publicId  String   @db.VarChar(255)
+  altText   String?  @db.VarChar(255)
+  sortOrder Int      @default(0)
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([variantId, sortOrder])
+}
+
+/// One row per variant. Quantities are guarded by CHECK constraints added in a manual migration.
 model Inventory {
   id                String   @id @default(uuid(7)) @db.Uuid
-  productId         String   @unique @db.Uuid
+  variantId         String   @unique @db.Uuid
   quantityOnHand    Int      @default(0)
   quantityReserved  Int      @default(0) // held by pending orders, released if payment fails
   lowStockThreshold Int      @default(5)
   updatedAt         DateTime @updatedAt
 
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
 }
 
 // ---------------------------------------------------------------------------
@@ -303,15 +386,18 @@ model CartItem {
   id        String   @id @default(uuid(7)) @db.Uuid
   cartId    String   @db.Uuid
   productId String   @db.Uuid
+  variantId String   @db.Uuid
   quantity  Int
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cart    Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
 
-  @@unique([cartId, productId])
+  @@unique([cartId, variantId])
   @@index([productId])
+  @@index([variantId])
 }
 
 model Wishlist {
@@ -397,20 +483,25 @@ model Order {
 
 /// Price, name and SKU are copied at checkout. The catalogue can change later without rewriting history.
 model OrderItem {
-  id        String  @id @default(uuid(7)) @db.Uuid
-  orderId   String  @db.Uuid
-  productId String  @db.Uuid
-  sku       String  @db.VarChar(64)
-  name      String  @db.VarChar(255)
-  unitPrice Decimal @db.Decimal(12, 2)
-  quantity  Int
-  lineTotal Decimal @db.Decimal(12, 2)
+  id          String  @id @default(uuid(7)) @db.Uuid
+  orderId     String  @db.Uuid
+  productId   String  @db.Uuid
+  // Null only for lines written before variants existed (back-filled to the default variant in the migration).
+  variantId   String? @db.Uuid
+  sku         String  @db.VarChar(64)
+  name        String  @db.VarChar(255)
+  variantName String? @db.VarChar(100) // snapshot, e.g. "Gold". Null for single-variant products.
+  unitPrice   Decimal @db.Decimal(12, 2)
+  quantity    Int
+  lineTotal   Decimal @db.Decimal(12, 2)
 
-  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
 
   @@index([orderId])
   @@index([productId])
+  @@index([variantId])
 }
 
 model Payment {
@@ -431,10 +522,10 @@ model Payment {
   order   Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
   refunds Refund[]
 
-  @@index([orderId])
-  @@index([status, createdAt])
   // Target for Refund's composite foreign key: a refund can only point at a payment of its own order.
   @@unique([orderId, id])
+  @@index([orderId])
+  @@index([status, createdAt])
 }
 
 /// Every inbound provider webhook is recorded once. A unique eventId makes redelivery a no-op.

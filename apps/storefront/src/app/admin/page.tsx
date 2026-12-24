@@ -14,7 +14,15 @@ interface Dashboard {
   products: Record<string, number>;
   last30Days: { orders: number; revenue: string };
   pendingPayments: number;
-  lowStock: { productId: string; name: string; sku: string; sellable: number; threshold: number }[];
+  lowStock: {
+    productId: string;
+    variantId: string;
+    name: string;
+    variantName: string | null;
+    sku: string;
+    sellable: number;
+    threshold: number;
+  }[];
   shipmentsNeedingAttention: {
     orderNumber: string;
     bookingAttempts: number;
@@ -101,13 +109,14 @@ export default function AdminDashboardPage() {
           ) : (
             <ul className="mt-4 divide-y divide-line text-sm">
               {data.lowStock.map((item) => (
-                <li key={item.productId} className="flex items-center justify-between gap-4 py-3">
+                <li key={item.variantId} className="flex items-center justify-between gap-4 py-3">
                   <div>
                     <Link
                       href={`/admin/products/${item.productId}`}
                       className="text-brown hover:text-gold-deep"
                     >
                       {item.name}
+                      {item.variantName ? ` · ${item.variantName}` : ""}
                     </Link>
                     <p className="text-xs text-muted">{item.sku}</p>
                   </div>

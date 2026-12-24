@@ -1,7 +1,8 @@
 import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { JwtModule } from "@nestjs/jwt";
-import { ThrottlerGuard, ThrottlerModule, type ThrottlerModuleOptions } from "@nestjs/throttler";
+import { AppThrottlerGuard } from "./common/throttling/throttler.guard";
+import { ThrottlerModule, type ThrottlerModuleOptions } from "@nestjs/throttler";
 import type { Request } from "express";
 
 import { ConfigModule, ENV } from "./config/config.module";
@@ -30,6 +31,7 @@ import { OrdersModule } from "./modules/orders/orders.module";
 import { ProductsModule } from "./modules/products/products.module";
 import { RedisModule } from "./modules/redis/redis.module";
 import { RefundsModule } from "./modules/refunds/refunds.module";
+import { ReviewsModule } from "./modules/reviews/reviews.module";
 import { SavedItemsModule } from "./modules/saved-items/saved-items.module";
 import { SettingsModule } from "./modules/settings/settings.module";
 import { UploadsModule } from "./modules/uploads/uploads.controller";
@@ -89,13 +91,14 @@ import { PrismaModule } from "./prisma/prisma.module";
     BannersModule,
     CustomersModule,
     SavedItemsModule,
+    ReviewsModule,
     RefundsModule,
     AnalyticsModule,
     RedisModule,
   ],
   providers: [
     // Guards run in this order: rate limit, then authentication, then authorisation.
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: AppThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_FILTER, useClass: HttpExceptionFilter },

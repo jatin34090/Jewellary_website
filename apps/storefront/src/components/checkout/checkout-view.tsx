@@ -7,7 +7,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AddressForm, type AddressRecord } from "@/components/account/address-form";
 import { Button, Field, Notice, TextInput } from "@/components/ui/form";
-import { bagStore, countItems, removeLine, type BagLine } from "@/lib/bag/bag";
+import {
+  adoptDefaultVariants,
+  bagStore,
+  countItems,
+  lineKey,
+  MAX_LINE_QUANTITY,
+  removeLine,
+  setLineQuantity,
+  type BagLine,
+} from "@/lib/bag/bag";
 import { browserPost } from "@/lib/api/browser-client";
 import { ApiError } from "@/lib/api/errors";
 import { formatPrice } from "@/lib/money";
@@ -18,6 +27,8 @@ import { useLocalStore } from "@/lib/storage/use-local-store";
 
 interface QuoteLine {
   productId: string;
+  variantId: string;
+  variantName: string | null;
   name: string;
   unitPrice: string;
   quantity: number;
@@ -25,9 +36,11 @@ interface QuoteLine {
   availability: string;
 }
 
+type QuoteIssue = { productId: string; variantId: string | null; code: string; message: string };
+
 interface Quote {
   lines: QuoteLine[];
-  issues: { productId: string; code: string; message: string }[];
+  issues: QuoteIssue[];
   subtotal: string;
   discount: string;
   couponCode: string | null;
@@ -91,7 +104,7 @@ export function CheckoutView() {
   }, [session.status]);
 
   const itemsKey = useMemo(
-    () => bag.map((line) => `${line.productId}:${line.quantity}`).join("|"),
+    () => bag.map((line) => `${lineKey(line)}:${line.quantity}`).join("|"),
     [bag],
   );
 
@@ -103,7 +116,7 @@ export function CheckoutView() {
     }
     let active = true;
     browserPost<Quote>("/checkout/quote", {
-      items: bag.map((line) => ({ productId: line.productId, quantity: line.quantity })),
+      items: checkoutItems(bag),
       couponCode,
     })
       .then((result) => {
@@ -120,6 +133,16 @@ export function CheckoutView() {
       active = false;
     };
   }, [bag, couponCode]);
+
+  // Lines saved before colours existed take the colour the server priced them at (the default).
+  useEffect(() => {
+    if (!quote || !bagStore.getSnapshot().some((line) => line.variantId === null)) return;
+    const defaults = new Map<string, { id: string; name: string | null }>();
+    for (const line of quote.lines) {
+      defaults.set(line.productId, { id: line.variantId, name: line.variantName });
+    }
+    bagStore.update((current) => adoptDefaultVariants(current, defaults));
+  }, [quote]);
 
   const applyCoupon = () => {
     const code = couponInput.trim().toUpperCase();
@@ -142,7 +165,7 @@ export function CheckoutView() {
         method: "POST",
         headers: { "Idempotency-Key": idempotency.current.key },
         body: {
-          items: bag.map((line) => ({ productId: line.productId, quantity: line.quantity })),
+          items: checkoutItems(bag),
           addressId,
           couponCode,
         },
@@ -158,7 +181,7 @@ export function CheckoutView() {
         order_id: created.payment.razorpayOrderId,
         prefill: {
           name: user ? `${user.firstName} ${user.lastName ?? ""}`.trim() : undefined,
-          email: user?.email,
+          email: user?.email ?? undefined,
         },
         theme: { color: "#38251d" },
         handler: (response) => {
@@ -316,17 +339,21 @@ export function CheckoutView() {
           <ul className="divide-y divide-line">
             {bag.map((line) => (
               <BagSummaryRow
-                key={line.slug}
+                key={lineKey(line)}
                 line={line}
-                quoteLine={quote?.lines.find((l) => l.productId === line.productId)}
-                unavailable={
-                  quote?.issues.some(
-                    (i) => i.productId === line.productId && i.code === "UNAVAILABLE",
-                  ) ?? false
-                }
+                quoteLine={quote?.lines.find((l) =>
+                  line.variantId ? l.variantId === line.variantId : l.productId === line.productId,
+                )}
+                issue={quote ? issueFor(line, quote.issues) : undefined}
               />
             ))}
           </ul>
+          <Link
+            href="/shop"
+            className="mt-4 inline-block text-sm text-brown underline underline-offset-4"
+          >
+            Add more products
+          </Link>
           {quote?.issues.length ? (
             <div className="mt-5">
               <Notice tone="error">
@@ -408,12 +435,16 @@ function Row({ label, value }: { label: string; value: string }) {
 function BagSummaryRow({
   line,
   quoteLine,
-  unavailable,
+  issue,
 }: {
   line: BagLine;
   quoteLine: QuoteLine | undefined;
-  unavailable: boolean;
+  issue: QuoteIssue | undefined;
 }) {
+  const key = lineKey(line);
+  const label = `${line.name}${line.variantName ? `, ${line.variantName}` : ""}`;
+  const unavailable = issue?.code === "UNAVAILABLE";
+
   return (
     <li className="flex gap-4 py-4">
       <div className="relative size-16 shrink-0 overflow-hidden rounded bg-sand">
@@ -423,26 +454,75 @@ function BagSummaryRow({
       </div>
       <div className="flex-1 text-sm">
         <p className="font-medium text-brown">{line.name}</p>
-        {unavailable ? (
-          <p className="mt-1 text-xs text-gold-deep">No longer available</p>
-        ) : (
-          <p className="mt-1 text-xs text-muted">Quantity {line.quantity}</p>
-        )}
-        {unavailable ? (
+        {line.variantName ? <p className="text-xs text-muted">Colour: {line.variantName}</p> : null}
+        {issue ? <p className="mt-1 text-xs text-gold-deep">{issue.message}</p> : null}
+
+        <div className="mt-3 flex items-center justify-between gap-4">
+          {unavailable ? null : (
+            <div
+              className="inline-flex items-center rounded border border-line bg-white"
+              role="group"
+              aria-label={`Quantity for ${label}`}
+            >
+              <button
+                type="button"
+                className="size-9 text-lg text-brown hover:bg-cream-deep disabled:opacity-40"
+                aria-label={`Decrease quantity of ${label}`}
+                disabled={line.quantity <= 1}
+                onClick={() => {
+                  bagStore.update((lines) => setLineQuantity(lines, key, line.quantity - 1));
+                }}
+              >
+                −
+              </button>
+              <span className="w-8 text-center text-sm tabular-nums" aria-live="polite">
+                {line.quantity}
+              </span>
+              <button
+                type="button"
+                className="size-9 text-lg text-brown hover:bg-cream-deep disabled:opacity-40"
+                aria-label={`Increase quantity of ${label}`}
+                disabled={line.quantity >= MAX_LINE_QUANTITY}
+                onClick={() => {
+                  bagStore.update((lines) => setLineQuantity(lines, key, line.quantity + 1));
+                }}
+              >
+                +
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => {
-              bagStore.update((lines) => removeLine(lines, line.slug));
+              bagStore.update((lines) => removeLine(lines, key));
             }}
-            className="mt-2 text-xs text-brown underline-offset-4 hover:underline"
+            className="text-xs text-muted underline-offset-4 hover:text-brown hover:underline"
           >
-            Remove from bag
+            Remove
           </button>
-        ) : null}
+        </div>
       </div>
       <p className="text-sm text-brown">
-        {quoteLine && !unavailable ? formatPrice(quoteLine.lineTotal) : ""}
+        {quoteLine && !issue ? formatPrice(quoteLine.lineTotal) : ""}
       </p>
     </li>
+  );
+}
+
+/** The first pricing issue for this bag line. A line without a colour matches any issue for its product. */
+function issueFor(line: BagLine, issues: QuoteIssue[]): QuoteIssue | undefined {
+  return issues.find(
+    (i) =>
+      i.productId === line.productId &&
+      (line.variantId === null || i.variantId === null || i.variantId === line.variantId),
+  );
+}
+
+/** The request body for the bag. Lines without a colour are sent as their product, so the default colour applies. */
+function checkoutItems(lines: BagLine[]) {
+  return lines.map((line) =>
+    line.variantId
+      ? { productId: line.productId, variantId: line.variantId, quantity: line.quantity }
+      : { productId: line.productId, quantity: line.quantity },
   );
 }

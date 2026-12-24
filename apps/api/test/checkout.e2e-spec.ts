@@ -22,6 +22,7 @@ import type {
   GatewayRefund,
 } from "../src/modules/payments/razorpay.client";
 import { OrderExpiryService } from "../src/modules/orders/order-expiry.service";
+import { uniquePhone } from "./support/phone";
 
 const RUN = randomUUID().slice(0, 8);
 const PASSWORD = "Correct-horse-1";
@@ -202,7 +203,12 @@ describe("Checkout, payments and fulfilment", () => {
   });
   async function register(email: string): Promise<{ id: string; token: string }> {
     const res = await ctx.http
-      .post(`${API}/auth/register`, { email, password: PASSWORD, firstName: "E2E" })
+      .post(`${API}/auth/register`, {
+        email,
+        password: PASSWORD,
+        phone: uniquePhone(),
+        firstName: "E2E",
+      })
       .expect(201);
     const data = (res.body as ApiBody<{ accessToken: string; user: { id: string } }>).data;
     return { id: data.user.id, token: data.accessToken };

@@ -23,6 +23,7 @@ import { PaymentsService, isLockTimeout } from "../src/modules/payments/payments
 import { OrderExpiryService } from "../src/modules/orders/order-expiry.service";
 import { PRISMA } from "../src/prisma/prisma.module";
 import { ShipmentsService } from "../src/modules/shipping/shipments.service";
+import { uniquePhone } from "./support/phone";
 
 // Fake Razorpay settings for this suite only.
 const KEY_ID = "rzp_test_p3";
@@ -321,7 +322,12 @@ describe("Webhook processing: transactions, claims and recovery", () => {
 
   async function register(email: string): Promise<{ id: string; token: string }> {
     const res = await ctx.http
-      .post(`${API}/auth/register`, { email, password: PASSWORD, firstName: "P3" })
+      .post(`${API}/auth/register`, {
+        email,
+        password: PASSWORD,
+        phone: uniquePhone(),
+        firstName: "P3",
+      })
       .expect(201);
     const data = (res.body as ApiBody<{ accessToken: string; user: { id: string } }>).data;
     return { id: data.user.id, token: data.accessToken };
@@ -365,7 +371,9 @@ describe("Webhook processing: transactions, claims and recovery", () => {
   }
 
   async function stock(): Promise<{ onHand: number; reserved: number; salesCount: number }> {
-    const inventory = await ctx.prisma.inventory.findFirstOrThrow({ where: { productId } });
+    const inventory = await ctx.prisma.inventory.findFirstOrThrow({
+      where: { variant: { productId } },
+    });
     const product = await ctx.prisma.product.findUniqueOrThrow({ where: { id: productId } });
     return {
       onHand: inventory.quantityOnHand,

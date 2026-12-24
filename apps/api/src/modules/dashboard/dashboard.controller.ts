@@ -11,11 +11,22 @@ import { MAX_BOOKING_ATTEMPTS } from "../shipping/shipments.service";
 
 const REVENUE_STATUSES = ["PAID", "PROCESSING", "SHIPPED", "DELIVERED"] as const;
 
+/** One colour that is running low. The name is the product name, with the colour when it has more than one. */
+export interface LowStockRow {
+  productId: string;
+  variantId: string;
+  name: string;
+  variantName: string | null;
+  sku: string;
+  sellable: number;
+  threshold: number;
+}
+
 export interface DashboardView {
   products: Record<string, number>;
   last30Days: { orders: number; revenue: string };
   pendingPayments: number;
-  lowStock: { productId: string; name: string; sku: string; sellable: number; threshold: number }[];
+  lowStock: LowStockRow[];
   /** Paid orders whose courier booking has used every retry. These need a manual booking. */
   shipmentsNeedingAttention: {
     orderNumber: string;
@@ -53,16 +64,18 @@ export class DashboardController {
         this.prisma.order.count({ where: revenueWhere }),
         this.prisma.order.aggregate({ where: revenueWhere, _sum: { totalAmount: true } }),
         this.prisma.order.count({ where: { status: "PENDING_PAYMENT" } }),
-        this.prisma.$queryRaw<
-          { productId: string; name: string; sku: string; sellable: number; threshold: number }[]
-        >`
-        SELECT p.id AS "productId", p.name, p.sku,
+        this.prisma.$queryRaw<LowStockRow[]>`
+        SELECT p.id AS "productId", v.id AS "variantId", p.name,
+               CASE WHEN v."isDefault" THEN NULL ELSE v.name END AS "variantName", v.sku,
                (i."quantityOnHand" - i."quantityReserved")::int AS sellable,
                i."lowStockThreshold"::int AS threshold
         FROM "Inventory" i
-        JOIN "Product" p ON p.id = i."productId"
+        JOIN "ProductVariant" v ON v.id = i."variantId"
+        JOIN "Product" p ON p.id = v."productId"
         WHERE p."deletedAt" IS NULL
           AND p.status = 'ACTIVE'
+          AND v."deletedAt" IS NULL
+          AND v."isActive" = true
           AND (i."quantityOnHand" - i."quantityReserved") <= i."lowStockThreshold"
         ORDER BY sellable ASC
         LIMIT 10`,
