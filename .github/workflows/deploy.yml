@@ -1,0 +1,73 @@
+name: Deploy
+
+# Deploys production after the Images workflow publishes new images from main.
+# The deploy runs only when CI passed for the same commit. It can also be started by hand to roll back:
+# run the workflow and enter the commit whose images you want (the images must still exist on GHCR).
+
+on:
+  workflow_run:
+    workflows: ["Images"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Commit to deploy (full or short SHA). Leave empty for the latest main commit."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# One deploy at a time. A deploy in progress is never cancelled half-way through a migration.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ inputs.commit || github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Check out the commit being deployed
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET }}
+
+      - name: Require CI to have passed on this commit
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET/check-runs" \
+            --jq '.check_runs[] | select(.name=="verify") | .conclusion' | head -n1)
+          echo "CI verify result: ${result:-not found}"
+          if [ "$result" != "success" ]; then
+            echo "CI has not passed for $TARGET, so nothing is deployed."
+            exit 1
+          fi
+
+      - name: Prepare the SSH key and the server's host key
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/id_deploy" && chmod 600 "$HOME/.ssh/id_deploy"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts" && chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Copy the compose file and run the deploy on the VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          short_sha=$(echo "$TARGET" | cut -c1-12)
+          remote="$VPS_USER@$VPS_HOST"
+          ssh_opts=(-i "$HOME/.ssh/id_deploy" -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o BatchMode=yes)
+          ssh "${ssh_opts[@]}" "$remote" "mkdir -p vrinoor"
+          scp "${ssh_opts[@]}" docker-compose.prod.yml "$remote:vrinoor/docker-compose.prod.yml"
+          scp "${ssh_opts[@]}" infrastructure/scripts/deploy-remote.sh "$remote:vrinoor/deploy-remote.sh"
+          ssh "${ssh_opts[@]}" "$remote" "bash vrinoor/deploy-remote.sh $short_sha < /dev/null"

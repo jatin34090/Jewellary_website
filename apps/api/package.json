@@ -1,45 +1,45 @@
 {
-    "name": "@jewellery/api",
-    "version": "0.1.0",
-    "private": true,
-    "scripts": {
-        "build": "tsc -p tsconfig.build.json",
-        "dev": "tsc -p tsconfig.build.json && concurrently -k -n tsc,api \"tsc -p tsconfig.build.json --watch --preserveWatchOutput\" \"node --watch dist/main.js\"",
-        "start": "node dist/main.js",
-        "admin:create": "tsx scripts/create-admin.ts",
-        "test": "vitest run",
-        "test:watch": "vitest",
-        "lint": "eslint .",
-        "typecheck": "tsc --noEmit"
-    },
-    "dependencies": {
-        "@jewellery/database": "workspace:*",
-        "@nestjs/common": "^12.3.2",
-        "@nestjs/core": "^12.3.2",
-        "@nestjs/jwt": "^12.0.3",
-        "@nestjs/platform-express": "^12.3.2",
-        "@nestjs/swagger": "^12.1.0",
-        "@nestjs/terminus": "^12.1.0",
-        "@nestjs/throttler": "^6.7.1",
-        "@node-rs/argon2": "^2.2.2",
-        "class-transformer": "^0.5.1",
-        "class-validator": "^0.14.4",
-        "cookie-parser": "^1.4.7",
-        "helmet": "^8.3.0",
-        "ioredis": "^6.0.0",
-        "nodemailer": "^6.10.1",
-        "reflect-metadata": "^0.2.2",
-        "rxjs": "^7.8.2"
-    },
-    "devDependencies": {
-        "@nestjs/testing": "^12.3.2",
-        "@types/cookie-parser": "^1.4.10",
-        "@types/express": "^5.0.6",
-        "@types/nodemailer": "^6.4.24",
-        "@types/supertest": "^6.0.3",
-        "concurrently": "^10.1.0",
-        "supertest": "^7.3.1",
-        "tsx": "^4.23.15",
-        "vitest": "^4.1.12"
-    }
+  "name": "@jewellery/api",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json && concurrently -k -n tsc,api \"tsc -p tsconfig.build.json --watch --preserveWatchOutput\" \"node --watch dist/main.js\"",
+    "start": "node dist/main.js",
+    "admin:create": "tsx scripts/create-admin.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@jewellery/database": "workspace:*",
+    "@nestjs/common": "^12.3.2",
+    "@nestjs/core": "^12.3.2",
+    "@nestjs/jwt": "^12.0.3",
+    "@nestjs/platform-express": "^12.3.2",
+    "@nestjs/swagger": "^12.1.0",
+    "@nestjs/terminus": "^12.1.0",
+    "@nestjs/throttler": "^6.7.1",
+    "@node-rs/argon2": "^2.2.2",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.4",
+    "cookie-parser": "^1.4.7",
+    "helmet": "^8.3.0",
+    "ioredis": "^6.0.0",
+    "nodemailer": "^6.10.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "^12.3.2",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/nodemailer": "^6.4.24",
+    "@types/supertest": "^6.0.3",
+    "concurrently": "^10.1.0",
+    "supertest": "^7.3.1",
+    "tsx": "^4.23.15",
+    "vitest": "^4.1.12"
+  }
 }
