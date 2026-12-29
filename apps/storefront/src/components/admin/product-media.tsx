@@ -17,7 +17,12 @@ export function ProductMedia({
   product: AdminProduct;
   onChange: (next: AdminProduct) => void;
 }) {
-  const [progress, setProgress] = useState<{ kind: MediaKind; percent: number } | null>(null);
+  const [progress, setProgress] = useState<{
+    kind: MediaKind;
+    percent: number;
+    index?: number;
+    total?: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -40,23 +45,30 @@ export function ProductMedia({
     }
   };
 
-  const addImage = (file: File) =>
+  /** Uploads the chosen photos one after another. The first photo of an empty product becomes the main one. */
+  const addImages = (files: File[]) =>
     run(async () => {
-      const problem = validateMediaFile(file, "image");
-      if (problem) throw new Error(problem);
-      setProgress({ kind: "image", percent: 0 });
-      const uploaded = await uploadMedia(file, "image", (percent) => {
-        setProgress({ kind: "image", percent });
-      });
-      const next = await authorizedRequest<AdminProduct>(`/admin/products/${product.id}/images`, {
-        method: "POST",
-        body: {
-          url: uploaded.url,
-          publicId: uploaded.publicId,
-          isPrimary: product.images.length === 0,
-        },
-      });
-      onChange(next);
+      for (const file of files) {
+        const problem = validateMediaFile(file, "image");
+        if (problem) throw new Error(problem);
+      }
+      for (const [i, file] of files.entries()) {
+        const index = i + 1;
+        const total = files.length;
+        setProgress({ kind: "image", percent: 0, index, total });
+        const uploaded = await uploadMedia(file, "image", (percent) => {
+          setProgress({ kind: "image", percent, index, total });
+        });
+        const next = await authorizedRequest<AdminProduct>(`/admin/products/${product.id}/images`, {
+          method: "POST",
+          body: {
+            url: uploaded.url,
+            publicId: uploaded.publicId,
+            isPrimary: i === 0 && product.images.length === 0,
+          },
+        });
+        onChange(next);
+      }
     });
 
   const addVideo = (file: File) =>
@@ -117,7 +129,13 @@ export function ProductMedia({
       {progress ? (
         <div role="status" className="grid gap-2">
           <div className="flex justify-between text-xs text-brown-soft">
-            <span>Uploading {progress.kind === "video" ? "video" : "photo"}…</span>
+            <span>
+              {progress.kind === "video"
+                ? "Uploading video…"
+                : progress.total && progress.total > 1
+                  ? `Uploading photo ${progress.index} of ${progress.total}…`
+                  : "Uploading photo…"}
+            </span>
             <span>{progress.percent}%</span>
           </div>
           <div className="h-2 overflow-hidden rounded bg-cream-deep">
@@ -140,10 +158,11 @@ export function ProductMedia({
             type="file"
             accept="image/jpeg,image/png,image/webp,image/avif"
             className="hidden"
+            multiple
             onChange={(e) => {
-              const file = e.target.files?.[0];
+              const files = Array.from(e.target.files ?? []);
               e.target.value = "";
-              if (file) void addImage(file);
+              if (files.length > 0) void addImages(files);
             }}
           />
         </div>

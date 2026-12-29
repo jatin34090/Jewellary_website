@@ -66,24 +66,31 @@ export function VariantMedia({
         : "This colour now shares the product's photos and video.",
     );
 
-  const addPhoto = (file: File) =>
+  /** Uploads the chosen photos one after another. The first photo of a colour with none becomes its main one. */
+  const addPhotos = (files: File[]) =>
     run(async () => {
-      const problem = validateMediaFile(file, "image");
-      if (problem) throw new Error(problem);
-      setProgress("Uploading photo 0%");
-      const uploaded = await uploadMedia(file, "image", (percent) => {
-        setProgress(`Uploading photo ${percent}%`);
-      });
-      const next = await authorizedRequest<AdminProduct>(`${base}/images`, {
-        method: "POST",
-        body: {
-          url: uploaded.url,
-          publicId: uploaded.publicId,
-          isPrimary: variant.images.length === 0,
-        },
-      });
-      onChange(next);
-    }, "Photo added.");
+      for (const file of files) {
+        const problem = validateMediaFile(file, "image");
+        if (problem) throw new Error(problem);
+      }
+      for (const [i, file] of files.entries()) {
+        const label =
+          files.length > 1 ? `Uploading photo ${i + 1} of ${files.length}` : "Uploading photo";
+        setProgress(`${label} 0%`);
+        const uploaded = await uploadMedia(file, "image", (percent) => {
+          setProgress(`${label} ${percent}%`);
+        });
+        const next = await authorizedRequest<AdminProduct>(`${base}/images`, {
+          method: "POST",
+          body: {
+            url: uploaded.url,
+            publicId: uploaded.publicId,
+            isPrimary: i === 0 && variant.images.length === 0,
+          },
+        });
+        onChange(next);
+      }
+    }, "Photos added.");
 
   const removePhoto = (imageId: string) =>
     run(async () => {
@@ -192,12 +199,13 @@ export function VariantMedia({
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/avif"
+                multiple
                 className="sr-only"
                 disabled={off}
                 onChange={(event) => {
-                  const file = event.target.files?.[0];
+                  const files = Array.from(event.target.files ?? []);
                   event.target.value = "";
-                  if (file) void addPhoto(file);
+                  if (files.length > 0) void addPhotos(files);
                 }}
               />
             </label>
